@@ -1,7 +1,11 @@
 export default function DashboardPage() {
   return (
-    <main className="p-8">
-      <h1 className="text-3xl font-bold">Dashboard</h1>
-    </main>
+    <div>
+      <h2 className="text-3xl font-bold">Welcome 👋</h2>
+
+      <p className="text-muted-foreground mt-2">
+        Your AI Workspace starts here.
+      </p>
+    </div>
   );
 }
