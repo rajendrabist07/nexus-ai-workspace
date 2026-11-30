@@ -123,9 +123,9 @@ export function apiError(
   message: string,
   status = 400,
   details?: unknown,
-): { error: { code: ErrorCode; message: string; details?: unknown } } {
+): { error: { code: ErrorCode; message: string; status: number; details?: unknown } } {
   return {
-    error: { code, message, details },
+    error: { code, message, status, details },
   };
 }
 

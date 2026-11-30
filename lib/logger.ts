@@ -51,13 +51,11 @@ function emit(level: LogLevel, message: string, fields: LogFields = {}): void {
   if (env.LOG_LEVEL === "debug" && process.env.NODE_ENV !== "production") {
     // Pretty dev output.
     const prefix = `%c[${level.toUpperCase()}] ${message}`;
-    // eslint-disable-next-line no-console
     console.log(prefix, LEVEL_STYLE[level], serialize(fields) || "");
     return;
   }
 
   // Machine-readable JSON for log aggregators.
-  // eslint-disable-next-line no-console
   (level === "error" ? console.error : console.log)(JSON.stringify(base));
 }
 

@@ -54,7 +54,7 @@ export function rateLimit(
 }
 
 /** Read-only check without consuming a token (for UI hints). */
-export function peekRateLimit(key: string, limit: number, windowMs: number): RateLimitResult {
+export function peekRateLimit(key: string, limit: number): RateLimitResult {
   const now = Date.now();
   const entry = buckets.get(key);
   if (!entry || entry.resetAt <= now) {

@@ -32,26 +32,22 @@ export function ThemeProvider({
   children,
   ...props
 }: React.ComponentProps<"div">) {
-  const [theme, setThemeState] = React.useState<ThemeMode>(DEFAULT_THEME);
-  const [resolvedTheme, setResolvedTheme] = React.useState<"light" | "dark">(
-    "light",
-  );
+  // Initialize lazily from storage (SSR-safe: returns DEFAULT_THEME when
+  // `window` is unavailable). The `<html>` tag carries `suppressHydrationWarning`
+  // so the first client render may differ from the server render without a
+  // hydration warning.
+  const [theme, setThemeState] = React.useState<ThemeMode>(() => readStoredTheme());
+  const resolvedTheme = resolveThemeMode(theme);
 
-  // Initialize on mount (client-only) so we never flash the wrong theme.
+  // Sync the resolved theme to the document root. This is a pure DOM side
+  // effect (no state update), so it belongs in an effect.
   React.useEffect(() => {
-    const initial = readStoredTheme();
-    const resolved = resolveThemeMode(initial);
-    applyTheme(initial);
-    setThemeState(initial);
-    setResolvedTheme(resolved);
-  }, []);
+    applyTheme(theme);
+  }, [theme]);
 
   const setTheme = React.useCallback((mode: ThemeMode) => {
-    const resolved = resolveThemeMode(mode);
-    applyTheme(mode);
     storeTheme(mode);
     setThemeState(mode);
-    setResolvedTheme(resolved);
   }, []);
 
   const toggleTheme = React.useCallback(() => {
