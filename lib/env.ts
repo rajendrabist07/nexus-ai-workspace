@@ -6,13 +6,17 @@ import { z } from "zod";
  * Required variables fail fast at process start so misconfiguration surfaces
  * immediately instead of as confusing runtime errors. Optional variables get
  * safe defaults so the app runs out-of-the-box (e.g. offline AI mock).
+ *
+ * `BETTER_AUTH_URL` is optional: it is the app's base URL, the same value as
+ * `NEXT_PUBLIC_APP_URL`, so it is derived from it when not set explicitly.
  */
 
 const envSchema = z.object({
   // --- Required ---
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   BETTER_AUTH_SECRET: z.string().min(8, "BETTER_AUTH_SECRET must be at least 8 characters"),
-  BETTER_AUTH_URL: z.string().min(1, "BETTER_AUTH_URL is required"),
+  // Optional: derived from NEXT_PUBLIC_APP_URL when not provided.
+  BETTER_AUTH_URL: z.string().min(1).optional(),
 
   // --- Optional app ---
   NEXT_PUBLIC_APP_URL: z.string().min(1).default("http://localhost:3000"),
@@ -39,7 +43,7 @@ const envSchema = z.object({
     .default("info"),
 });
 
-export type Env = z.infer<typeof envSchema>;
+export type Env = z.infer<typeof envSchema> & { BETTER_AUTH_URL: string };
 
 function loadEnv(): Env {
   const parsed = envSchema.safeParse(process.env);
@@ -52,7 +56,11 @@ function loadEnv(): Env {
     throw new Error(`Invalid environment configuration:\n${issues}`);
   }
 
-  return parsed.data;
+  // Derive BETTER_AUTH_URL from NEXT_PUBLIC_APP_URL when not set explicitly.
+  // Both represent the app's base URL, so this avoids requiring a duplicate.
+  const betterAuthUrl = parsed.data.BETTER_AUTH_URL || parsed.data.NEXT_PUBLIC_APP_URL;
+
+  return { ...parsed.data, BETTER_AUTH_URL: betterAuthUrl };
 }
 
 export const env: Env = loadEnv();
