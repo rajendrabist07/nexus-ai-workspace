@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 
 import { CopilotClient } from "@/components/copilot/copilot-client";
 import { getWorkspaceContext } from "@/lib/workspace/context";
-import { prisma } from "@/lib/db";
+import { prisma, type AiMessage } from "@/lib/db";
 
 export default async function CopilotPage({
   searchParams,
@@ -35,7 +35,7 @@ export default async function CopilotPage({
       include: { messages: { orderBy: { createdAt: "asc" } } },
     });
     if (thread) {
-      initialMessages = thread.messages.map((m) => ({
+      initialMessages = thread.messages.map((m: AiMessage) => ({
         id: m.id,
         role: m.role as "USER" | "ASSISTANT",
         content: m.content,
