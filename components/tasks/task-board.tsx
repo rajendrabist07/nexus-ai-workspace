@@ -80,7 +80,6 @@ export function TaskBoardClient({
 }) {
   const router = useRouter();
   const [items, setItems] = React.useState<TaskItem[]>(tasks);
-  const [projectsState, setProjectsState] = React.useState<ProjectItem[]>(projects);
   const [selectedProject, setSelectedProject] = React.useState<string>("all");
   const [createOpen, setCreateOpen] = React.useState(false);
   const [breakdownOpen, setBreakdownOpen] = React.useState(false);
@@ -217,7 +216,7 @@ export function TaskBoardClient({
             className="h-8 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <option value="all">All projects</option>
-            {projectsState.map((p) => (
+            {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
@@ -263,7 +262,7 @@ export function TaskBoardClient({
                       }
                       className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                     >
-                      {projectsState.map((p) => (
+                      {projects.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}
                         </option>
@@ -342,7 +341,7 @@ export function TaskBoardClient({
                       }
                       className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                     >
-                      {projectsState.map((p) => (
+                      {projects.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}
                         </option>
@@ -391,7 +390,7 @@ export function TaskBoardClient({
         </div>
       </div>
 
-      {projectsState.length === 0 ? (
+      {projects.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center text-sm text-muted-foreground">
             Create a project first to add tasks.

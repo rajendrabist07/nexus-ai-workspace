@@ -5,7 +5,6 @@ import { AppError } from "@/lib/errors";
 import { requireSession } from "@/lib/auth/session";
 import { requirePermission } from "@/lib/workspace/access";
 import { recordActivity } from "@/lib/workspace/activity";
-import { MESSAGES } from "@/constants/messages";
 import {
   createProjectSchema,
   updateProjectSchema,

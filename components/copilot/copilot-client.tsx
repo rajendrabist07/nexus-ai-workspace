@@ -53,8 +53,8 @@ export function CopilotClient({
   activeThreadId,
   initialMessages,
 }: CopilotClientProps) {
-  const [activeThread, setActiveThread] = React.useState<Thread | null>(
-    threads.find((t) => t.id === activeThreadId) ?? threads[0] ?? null,
+  const [selectedThreadId, setSelectedThreadId] = React.useState<string | null>(
+    activeThreadId ?? threads[0]?.id ?? null,
   );
   const [messages, setMessages] = React.useState<ChatMessage[]>(initialMessages);
   const [input, setInput] = React.useState("");
@@ -63,11 +63,12 @@ export function CopilotClient({
   const [threadList, setThreadList] = React.useState<Thread[]>(threads);
   const scrollRef = React.useRef<HTMLDivElement>(null);
 
-  React.useEffect(() => {
-    setActiveThread(
-      threads.find((t) => t.id === activeThreadId) ?? threads[0] ?? null,
-    );
-  }, [threads, activeThreadId]);
+  // Derive the active thread from the thread list + selected id, rather than
+  // storing the object and syncing it in an effect.
+  const activeThread = React.useMemo(
+    () => threadList.find((t) => t.id === selectedThreadId) ?? threadList[0] ?? null,
+    [threadList, selectedThreadId],
+  );
 
   React.useEffect(() => {
     scrollRef.current?.scrollTo({
@@ -77,7 +78,7 @@ export function CopilotClient({
   }, [messages, streamingText]);
 
   const selectThread = (thread: Thread) => {
-    setActiveThread(thread);
+    setSelectedThreadId(thread.id);
     setMessages([]);
     setStreamingText("");
     fetch(`/api/ai/threads/${thread.id}?workspaceId=${workspaceId}`)
@@ -115,7 +116,7 @@ export function CopilotClient({
       updatedAt: data.thread.updatedAt,
     };
     setThreadList((prev) => [thread, ...prev]);
-    setActiveThread(thread);
+    setSelectedThreadId(thread.id);
     setMessages([]);
   };
 
@@ -130,8 +131,8 @@ export function CopilotClient({
       return;
     }
     setThreadList((prev) => prev.filter((t) => t.id !== id));
-    if (activeThread?.id === id) {
-      setActiveThread(null);
+    if (selectedThreadId === id) {
+      setSelectedThreadId(null);
       setMessages([]);
     }
   };

@@ -46,6 +46,7 @@ export default async function CopilotPage({
 
   return (
     <CopilotClient
+      key={activeThreadId ?? "new"}
       workspaceId={workspace.id}
       threads={threads.map((t) => ({
         id: t.id,
