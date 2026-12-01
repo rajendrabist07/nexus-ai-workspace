@@ -10,16 +10,13 @@ import {
   Workflow,
 } from "lucide-react";
 import StatCard from "@/components/dashboard/stat-card";
-import { getCurrentUser } from "@/lib/auth-session";
-import {
-  getWorkspaceOverview,
-  getWorkspacesByUserId,
-} from "@/services/workspace.service";
+import { getWorkspaceOverview } from "@/services/workspace.service";
 
-export default async function DashboardPage() {
-  const user = await getCurrentUser();
-  const workspaces = user ? await getWorkspacesByUserId(user.id) : [];
-  const activeWorkspace = workspaces[0];
+interface OverviewViewProps {
+  activeWorkspace?: { id: string; name: string } | null;
+}
+
+export async function OverviewView({ activeWorkspace }: OverviewViewProps) {
   const overview = activeWorkspace
     ? await getWorkspaceOverview(activeWorkspace.id)
     : null;

@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import Sidebar from "@/components/layout/sidebar";
 import Navbar from "@/components/layout/navbar";
 import { getCurrentUser } from "@/lib/auth-session";
@@ -9,7 +10,11 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   const user = await getCurrentUser();
-  const workspaces = user ? await getWorkspacesByUserId(user.id) : [];
+  if (!user) {
+    redirect("/login");
+  }
+
+  const workspaces = await getWorkspacesByUserId(user.id);
   const active = workspaces[0];
 
   return (
@@ -21,7 +26,7 @@ export default async function DashboardLayout({
         tier={active?.subscription?.tier ?? "FREE"}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Navbar userName={user?.name} userEmail={user?.email} />
+        <Navbar userName={user.name} userEmail={user.email} />
         <main className="flex-1 overflow-auto p-4 sm:p-6 lg:p-8">
           {children}
         </main>

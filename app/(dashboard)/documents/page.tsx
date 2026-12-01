@@ -27,6 +27,14 @@ export default async function DocumentsPage() {
   }
 
   const docs = await getDocumentsByWorkspace(active.id);
+  const serializedDocs = docs.map((d) => ({
+    id: d.id,
+    title: d.title,
+    content: d.content,
+    version: d.version,
+    isPublic: d.isPublic,
+    publicSlug: d.publicSlug,
+  }));
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -38,7 +46,7 @@ export default async function DocumentsPage() {
         </p>
       </div>
 
-      <SmartDocsEditor workspaceId={active.id} initialDocs={docs} />
+      <SmartDocsEditor workspaceId={active.id} initialDocs={serializedDocs} />
     </div>
   );
 }
