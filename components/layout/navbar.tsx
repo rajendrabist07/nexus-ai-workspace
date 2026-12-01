@@ -1,11 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { LogOut, Moon, Sparkles, Sun } from "lucide-react";
+import { Moon, Sparkles, Sun } from "lucide-react";
 import { useTheme } from "@/components/providers/theme-provider";
 import { CommandPalette } from "@/components/layout/command-palette";
-import { signOut } from "@/lib/auth-client";
+import { UserButton } from "@/components/auth/user-button";
 
 interface NavbarProps {
   userName?: string | null;
@@ -14,15 +13,6 @@ interface NavbarProps {
 
 export default function Navbar({ userName, userEmail }: NavbarProps) {
   const { resolvedTheme, toggleTheme } = useTheme();
-  const router = useRouter();
-
-  const initial = (userName ?? userEmail ?? "N").charAt(0).toUpperCase();
-
-  async function handleSignOut() {
-    await signOut();
-    router.push("/login");
-    router.refresh();
-  }
 
   return (
     <header className="border-border bg-card/80 flex h-16 items-center justify-between border-b px-4 backdrop-blur-md sm:px-6">
@@ -52,24 +42,7 @@ export default function Navbar({ userName, userEmail }: NavbarProps) {
         </button>
 
         {userEmail ? (
-          <div className="flex items-center gap-2">
-            <div className="hidden text-right sm:block">
-              <p className="text-xs font-medium">{userName ?? "Member"}</p>
-              <p className="text-muted-foreground text-[11px]">{userEmail}</p>
-            </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600 text-xs font-semibold text-white">
-              {initial}
-            </div>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              title="Sign out"
-              aria-label="Sign out"
-              className="border-border hover:bg-accent text-muted-foreground hover:text-foreground rounded-lg border p-2 transition"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          </div>
+          <UserButton userName={userName} userEmail={userEmail} />
         ) : (
           <Link
             href="/login"
