@@ -146,9 +146,16 @@ export async function generateAiCompletion(
     }
   }
 
-  if (options.model.startsWith("gemini-") && env.GEMINI_API_KEY) {
+  const useGemini =
+    Boolean(env.GEMINI_API_KEY) &&
+    (options.model.startsWith("gemini-") || options.model === "nexus-reasoner-1");
+
+  if (useGemini && env.GEMINI_API_KEY) {
+    const geminiModel = options.model.startsWith("gemini-")
+      ? options.model
+      : "gemini-2.0-flash";
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${options.model}:generateContent?key=${env.GEMINI_API_KEY}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${env.GEMINI_API_KEY}`;
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

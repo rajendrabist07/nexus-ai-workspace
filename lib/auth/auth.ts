@@ -4,19 +4,38 @@ import { prisma } from "@/lib/prisma/client";
 import { PLAN_TIERS } from "@/constants/plans";
 import { logger } from "@/lib/logger";
 
-function getTrustedOrigins(): string[] {
+function resolveTrustedOrigins(request?: Request): string[] {
   const origins = new Set<string>([
     "http://localhost:3000",
     "http://localhost:3001",
+    "http://localhost:3002",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
   ]);
+
   if (process.env.NEXT_PUBLIC_APP_URL) {
     origins.add(process.env.NEXT_PUBLIC_APP_URL);
+  }
+  if (process.env.BETTER_AUTH_URL) {
+    origins.add(process.env.BETTER_AUTH_URL);
   }
   if (process.env.VERCEL_URL) {
     origins.add(`https://${process.env.VERCEL_URL}`);
   }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    origins.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  }
+
+  const reqOrigin = request?.headers.get("origin");
+  if (
+    reqOrigin &&
+    (reqOrigin.startsWith("http://localhost:") ||
+      reqOrigin.startsWith("http://127.0.0.1:") ||
+      reqOrigin.endsWith(".vercel.app"))
+  ) {
+    origins.add(reqOrigin);
+  }
+
   return Array.from(origins);
 }
 
@@ -26,7 +45,7 @@ export const auth = betterAuth({
     process.env.NEXT_PUBLIC_APP_URL ??
     "http://localhost:3000",
   secret: process.env.BETTER_AUTH_SECRET,
-  trustedOrigins: getTrustedOrigins(),
+  trustedOrigins: resolveTrustedOrigins,
 
   database: prismaAdapter(prisma, {
     provider: "postgresql",
