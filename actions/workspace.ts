@@ -1,0 +1,84 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { getCurrentUser } from "@/lib/auth-session";
+import {
+  createWorkspaceSchema,
+  inviteMemberSchema,
+} from "@/lib/validations/workspace";
+import { requireWorkspacePermission } from "@/services/authz.service";
+import {
+  createWorkspaceForUser,
+  getWorkspaceBySlug,
+  inviteWorkspaceMember,
+} from "@/services/workspace.service";
+import { MESSAGES } from "@/constants/messages";
+
+export async function createWorkspaceAction(input: {
+  name: string;
+  slug: string;
+  description?: string;
+}) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
+  }
+
+  const parsed = createWorkspaceSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+    };
+  }
+
+  const existing = await getWorkspaceBySlug(parsed.data.slug);
+  if (existing) {
+    return { success: false, error: MESSAGES.WORKSPACE.SLUG_TAKEN };
+  }
+
+  const workspace = await createWorkspaceForUser(user.id, parsed.data);
+  revalidatePath("/workspace");
+  revalidatePath("/");
+  return { success: true, data: workspace };
+}
+
+export async function inviteMemberAction(input: {
+  workspaceId: string;
+  email: string;
+  role: "ADMIN" | "MEMBER" | "VIEWER";
+}) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
+  }
+
+  const parsed = inviteMemberSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+    };
+  }
+
+  try {
+    await requireWorkspacePermission(
+      user.id,
+      parsed.data.workspaceId,
+      "members:manage",
+    );
+    const invite = await inviteWorkspaceMember(
+      parsed.data.workspaceId,
+      user.id,
+      parsed.data.email,
+      parsed.data.role,
+    );
+    revalidatePath("/settings");
+    return { success: true, data: invite };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
+    };
+  }
+}

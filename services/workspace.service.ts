@@ -1,0 +1,242 @@
+import crypto from "crypto";
+import { prisma } from "@/lib/prisma/client";
+import { PLAN_TIERS } from "@/constants/plans";
+import { logger } from "@/lib/logger";
+import type {
+  CreateWorkspaceInput,
+  UpdateWorkspaceInput,
+} from "@/lib/validations/workspace";
+
+export async function createWorkspaceForUser(
+  userId: string,
+  data: CreateWorkspaceInput,
+) {
+  const periodStart = new Date();
+  const periodEnd = new Date(periodStart);
+  periodEnd.setMonth(periodEnd.getMonth() + 1);
+
+  return prisma.workspace.create({
+    data: {
+      name: data.name,
+      slug: data.slug,
+      description: data.description,
+      memberships: {
+        create: {
+          userId,
+          role: "OWNER",
+        },
+      },
+      subscription: {
+        create: {
+          tier: "FREE",
+          status: "ACTIVE",
+          monthlyCredits: PLAN_TIERS.FREE.monthlyCredits,
+          creditsUsed: 0,
+          periodStart,
+          periodEnd,
+        },
+      },
+      activityLogs: {
+        create: {
+          userId,
+          action: "WORKSPACE_CREATED",
+          entityType: "Workspace",
+          metadata: JSON.stringify({ name: data.name, slug: data.slug }),
+        },
+      },
+    },
+  });
+}
+
+export async function createWorkspace(data: CreateWorkspaceInput) {
+  return prisma.workspace.create({
+    data: {
+      name: data.name,
+      slug: data.slug,
+      description: data.description,
+    },
+  });
+}
+
+export async function getWorkspaces() {
+  try {
+    return await prisma.workspace.findMany({
+      orderBy: { createdAt: "desc" },
+    });
+  } catch (error) {
+    logger.warn("Database unavailable in getWorkspaces", "workspace.service", {
+      error: String(error),
+    });
+    return [];
+  }
+}
+
+export async function getWorkspacesByUserId(userId: string) {
+  try {
+    return await prisma.workspace.findMany({
+      where: {
+        memberships: {
+          some: { userId },
+        },
+      },
+      include: {
+        memberships: {
+          where: { userId },
+          select: { role: true },
+        },
+        subscription: {
+          select: {
+            tier: true,
+            monthlyCredits: true,
+            creditsUsed: true,
+          },
+        },
+        _count: {
+          select: {
+            documents: true,
+            tasks: true,
+            memberships: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  } catch (error) {
+    logger.warn(
+      "Database unavailable in getWorkspacesByUserId",
+      "workspace.service",
+      { error: String(error) },
+    );
+    return [];
+  }
+}
+
+export async function getWorkspaceOverview(workspaceId: string) {
+  try {
+    const [
+      projectCount,
+      taskCount,
+      completedTaskCount,
+      docCount,
+      memberCount,
+      workflowCount,
+      subscription,
+      recentActivity,
+    ] = await Promise.all([
+      prisma.project.count({ where: { workspaceId } }),
+      prisma.task.count({ where: { workspaceId } }),
+      prisma.task.count({ where: { workspaceId, status: "DONE" } }),
+      prisma.document.count({ where: { workspaceId } }),
+      prisma.membership.count({ where: { workspaceId } }),
+      prisma.aiWorkflow.count({ where: { workspaceId } }),
+      prisma.subscription.findUnique({ where: { workspaceId } }),
+      prisma.activityLog.findMany({
+        where: { workspaceId },
+        orderBy: { createdAt: "desc" },
+        take: 8,
+        include: { user: { select: { name: true, email: true } } },
+      }),
+    ]);
+
+    return {
+      projectCount,
+      taskCount,
+      completedTaskCount,
+      docCount,
+      memberCount,
+      workflowCount,
+      subscription,
+      recentActivity,
+    };
+  } catch (error) {
+    logger.warn("Failed to fetch workspace overview", "workspace.service", {
+      error: String(error),
+    });
+    return {
+      projectCount: 0,
+      taskCount: 0,
+      completedTaskCount: 0,
+      docCount: 0,
+      memberCount: 1,
+      workflowCount: 0,
+      subscription: null,
+      recentActivity: [],
+    };
+  }
+}
+
+export async function getWorkspaceMembers(workspaceId: string) {
+  try {
+    const [members, invites] = await Promise.all([
+      prisma.membership.findMany({
+        where: { workspaceId },
+        include: {
+          user: {
+            select: { id: true, name: true, email: true, image: true },
+          },
+        },
+        orderBy: { joinedAt: "asc" },
+      }),
+      prisma.workspaceInvite.findMany({
+        where: { workspaceId, acceptedAt: null },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+    return { members, invites };
+  } catch (error) {
+    logger.warn("Failed to fetch workspace members", "workspace.service", {
+      error: String(error),
+    });
+    return { members: [], invites: [] };
+  }
+}
+
+export async function inviteWorkspaceMember(
+  workspaceId: string,
+  invitedByUserId: string,
+  email: string,
+  role: "ADMIN" | "MEMBER" | "VIEWER",
+) {
+  const token = crypto.randomBytes(24).toString("hex");
+  const expiresAt = new Date();
+  expiresAt.setDate(expiresAt.getDate() + 7);
+
+  const invite = await prisma.workspaceInvite.create({
+    data: {
+      workspaceId,
+      email,
+      role,
+      token,
+      expiresAt,
+    },
+  });
+
+  await prisma.activityLog.create({
+    data: {
+      workspaceId,
+      userId: invitedByUserId,
+      action: "MEMBER_INVITED",
+      entityType: "WorkspaceInvite",
+      entityId: invite.id,
+      metadata: JSON.stringify({ email, role }),
+    },
+  });
+
+  return invite;
+}
+
+export async function getWorkspaceBySlug(slug: string) {
+  try {
+    return await prisma.workspace.findUnique({ where: { slug } });
+  } catch {
+    return null;
+  }
+}
+
+export async function updateWorkspace(id: string, data: UpdateWorkspaceInput) {
+  return prisma.workspace.update({ where: { id }, data });
+}
+
+export async function deleteWorkspace(id: string) {
+  return prisma.workspace.delete({ where: { id } });
+}

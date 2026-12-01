@@ -1,7 +1,7 @@
 import { ReactNode } from "react";
 
-import { Navbar } from "./navbar";
-import { Sidebar } from "./sidebar";
+import Navbar from "./navbar";
+import Sidebar from "./sidebar";
 
 interface DashboardLayoutProps {
   children: ReactNode;

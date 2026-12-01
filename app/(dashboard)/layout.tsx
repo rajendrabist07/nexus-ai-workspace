@@ -1,22 +1,31 @@
 import Sidebar from "@/components/layout/sidebar";
 import Navbar from "@/components/layout/navbar";
+import { getCurrentUser } from "@/lib/auth-session";
+import { getWorkspacesByUserId } from "@/services/workspace.service";
 
-export default function DashboardLayout({
+export default async function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const user = await getCurrentUser();
+  const workspaces = user ? await getWorkspacesByUserId(user.id) : [];
+  const active = workspaces[0];
+
   return (
-    <div className="flex h-screen">
-      <Sidebar />
-
-      <main className="flex flex-1 flex-col">
-        <Navbar />
-
-        <section className="flex-1 overflow-auto bg-zinc-100 p-8">
+    <div className="bg-background text-foreground flex min-h-screen">
+      <Sidebar
+        workspaceName={active?.name ?? "Nexus Core"}
+        creditsUsed={active?.subscription?.creditsUsed ?? 0}
+        monthlyCredits={active?.subscription?.monthlyCredits ?? 250}
+        tier={active?.subscription?.tier ?? "FREE"}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Navbar userName={user?.name} userEmail={user?.email} />
+        <main className="flex-1 overflow-auto p-4 sm:p-6 lg:p-8">
           {children}
-        </section>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

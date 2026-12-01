@@ -1,5 +1,9 @@
-import { LoginForm } from "@/components/auth/login-form";
+import LoginForm from "@/components/auth/login-form";
 
 export default function LoginPage() {
-  return <LoginForm />;
+  return (
+    <main className="flex min-h-screen items-center justify-center p-6">
+      <LoginForm />
+    </main>
+  );
 }

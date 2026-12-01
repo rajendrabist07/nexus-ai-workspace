@@ -1,66 +1,155 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
 import {
-  LayoutDashboard,
-  FolderKanban,
+  Bot,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   FileText,
+  Layers,
+  LayoutDashboard,
   Settings,
+  Sparkles,
+  Workflow,
 } from "lucide-react";
+import { dashboardNav, type NavItem } from "@/config/navigation";
+import { BrandLogo } from "@/components/shared/brand-logo";
+import { cn } from "@/lib/utils";
 
-const menu = [
-  {
-    title: "Dashboard",
-    href: "/",
-    icon: LayoutDashboard,
-  },
-  {
-    title: "Projects",
-    href: "/projects",
-    icon: FolderKanban,
-  },
-  {
-    title: "Tasks",
-    href: "/tasks",
-    icon: CheckSquare,
-  },
-  {
-    title: "Documents",
-    href: "/documents",
-    icon: FileText,
-  },
-  {
-    title: "Settings",
-    href: "/settings",
-    icon: Settings,
-  },
-];
+const ICONS: Record<NavItem["icon"], typeof LayoutDashboard> = {
+  overview: LayoutDashboard,
+  workspace: Layers,
+  copilot: Bot,
+  docs: FileText,
+  tasks: CheckSquare,
+  workflows: Workflow,
+  settings: Settings,
+};
 
-export default function Sidebar() {
+interface SidebarProps {
+  workspaceName?: string;
+  creditsUsed?: number;
+  monthlyCredits?: number;
+  tier?: string;
+}
+
+export default function Sidebar({
+  workspaceName = "Nexus Core",
+  creditsUsed = 0,
+  monthlyCredits = 250,
+  tier = "FREE",
+}: SidebarProps) {
+  const pathname = usePathname();
+  const [collapsed, setCollapsed] = useState(false);
+
+  const pct = Math.min(
+    100,
+    Math.round((creditsUsed / Math.max(1, monthlyCredits)) * 100),
+  );
+
   return (
-    <aside className="w-64 border-r bg-zinc-950 text-white">
-      <div className="border-b p-6">
-        <h2 className="text-2xl font-bold">Nexus AI</h2>
-
-        <p className="text-sm text-zinc-400">Workspace</p>
+    <aside
+      className={cn(
+        "border-border bg-card text-card-foreground hidden flex-col border-r transition-all duration-200 md:flex",
+        collapsed ? "w-18" : "w-64",
+      )}
+    >
+      <div className="border-border flex h-16 items-center justify-between border-b px-4">
+        <Link href="/" className="overflow-hidden">
+          <BrandLogo showText={!collapsed} />
+        </Link>
+        <button
+          type="button"
+          onClick={() => setCollapsed((c) => !c)}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="text-muted-foreground hover:bg-accent hover:text-foreground rounded-md p-1.5 transition"
+        >
+          {collapsed ? (
+            <ChevronRight className="h-4 w-4" />
+          ) : (
+            <ChevronLeft className="h-4 w-4" />
+          )}
+        </button>
       </div>
 
-      <nav className="space-y-2 p-4">
-        {menu.map((item) => {
-          const Icon = item.icon;
+      {!collapsed && (
+        <div className="border-border border-b px-4 py-3">
+          <p className="text-muted-foreground text-[10px] font-semibold tracking-wider uppercase">
+            Active Workspace
+          </p>
+          <div className="mt-1 flex items-center justify-between">
+            <span className="truncate text-sm font-medium">{workspaceName}</span>
+            <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-400">
+              {tier}
+            </span>
+          </div>
+        </div>
+      )}
+
+      <nav className="flex-1 space-y-1 p-3">
+        {dashboardNav.map((item) => {
+          const Icon = ICONS[item.icon];
+          const active =
+            item.href === "/"
+              ? pathname === "/"
+              : pathname.startsWith(item.href);
 
           return (
             <Link
-              key={item.title}
+              key={item.href}
               href={item.href}
-              className="flex items-center gap-3 rounded-lg px-4 py-3 transition hover:bg-zinc-800"
+              title={collapsed ? item.title : undefined}
+              className={cn(
+                "flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition",
+                active
+                  ? "bg-indigo-500/15 text-indigo-400"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
             >
-              <Icon size={18} />
-
-              <span>{item.title}</span>
+              <span className="flex items-center gap-3">
+                <Icon className="h-4 w-4 shrink-0" />
+                {!collapsed && <span>{item.title}</span>}
+              </span>
+              {!collapsed && item.badge && (
+                <span className="border-border bg-secondary rounded border px-1.5 py-0.5 font-mono text-[10px]">
+                  {item.badge}
+                </span>
+              )}
             </Link>
           );
         })}
       </nav>
+
+      {!collapsed && (
+        <div className="border-border border-t p-4">
+          <div className="bg-secondary/60 border-border rounded-xl border p-3">
+            <div className="flex items-center justify-between text-xs font-medium">
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
+                AI Credits
+              </span>
+              <span className="font-mono text-[11px]">
+                {creditsUsed}/{monthlyCredits}
+              </span>
+            </div>
+            <div className="bg-background mt-2 h-1.5 w-full overflow-hidden rounded-full">
+              <div
+                className="h-full rounded-full bg-indigo-500 transition-all"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <Link
+              href="/settings"
+              className="text-muted-foreground hover:text-foreground mt-2 block text-[11px] underline underline-offset-2"
+            >
+              Manage plan &amp; usage
+            </Link>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }
