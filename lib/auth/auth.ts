@@ -3,6 +3,7 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { prisma } from "@/lib/prisma/client";
 import { PLAN_TIERS } from "@/constants/plans";
 import { logger } from "@/lib/logger";
+import { sendSecurityEmail } from "@/lib/email";
 
 function resolveTrustedOrigins(request?: Request): string[] {
   const origins = new Set<string>([
@@ -11,13 +12,14 @@ function resolveTrustedOrigins(request?: Request): string[] {
     "http://localhost:3002",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
+    "https://nexus-ai-workspace-iota.vercel.app",
   ]);
 
   if (process.env.NEXT_PUBLIC_APP_URL) {
-    origins.add(process.env.NEXT_PUBLIC_APP_URL);
+    origins.add(process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, ""));
   }
   if (process.env.BETTER_AUTH_URL) {
-    origins.add(process.env.BETTER_AUTH_URL);
+    origins.add(process.env.BETTER_AUTH_URL.replace(/\/$/, ""));
   }
   if (process.env.VERCEL_URL) {
     origins.add(`https://${process.env.VERCEL_URL}`);
@@ -110,12 +112,41 @@ export const auth = betterAuth({
                 },
               },
             });
+
+            await sendSecurityEmail({
+              to: user.email,
+              subject: "Welcome to Nexus AI Workspace — Account Created",
+              html: `<p>Hi ${user.name ?? "there"},</p><p>Your Nexus AI Workspace account and personal organization (<strong>${slug}</strong>) are ready.</p><p>If you did not create this account, please contact support immediately.</p>`,
+            });
           } catch (error) {
             logger.warn(
               "Auto-workspace provisioning skipped",
               "lib/auth/auth",
               { error: String(error) },
             );
+          }
+        },
+      },
+    },
+    session: {
+      create: {
+        after: async (session) => {
+          try {
+            const user = await prisma.user.findUnique({
+              where: { id: session.userId },
+              select: { email: true, name: true },
+            });
+            if (user?.email) {
+              await sendSecurityEmail({
+                to: user.email,
+                subject: "Security Alert: New Sign-In to Nexus AI Workspace",
+                html: `<p>Hi ${user.name ?? "there"},</p><p>A new sign-in to your Nexus AI Workspace account was detected at <strong>${new Date().toUTCString()}</strong>.</p><p>IP: ${session.ipAddress ?? "Unknown"}<br/>Device: ${session.userAgent ?? "Browser"}</p><p>If this wasn't you, sign out of all sessions and update your password immediately.</p>`,
+              });
+            }
+          } catch (error) {
+            logger.warn("Login security alert skipped", "lib/auth/auth", {
+              error: String(error),
+            });
           }
         },
       },
