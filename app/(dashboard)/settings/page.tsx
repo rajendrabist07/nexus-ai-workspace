@@ -49,6 +49,7 @@ export default async function SettingsPage() {
 
       <TeamBillingPanel
         workspaceId={active.id}
+        currentRole={active.memberships[0]?.role ?? "VIEWER"}
         currentTier={(billing.subscription.tier as PlanTierId) ?? "FREE"}
         creditsUsed={billing.subscription.creditsUsed}
         monthlyCredits={billing.subscription.monthlyCredits}

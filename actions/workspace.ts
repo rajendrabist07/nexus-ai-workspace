@@ -6,12 +6,13 @@ import {
   createWorkspaceSchema,
   inviteMemberSchema,
 } from "@/lib/validations/workspace";
-import { requireWorkspacePermission } from "@/services/authz.service";
+import { requireWorkspacePermission, requireWorkspaceRole } from "@/services/authz.service";
 import {
   createWorkspaceForUser,
   getWorkspaceBySlug,
   inviteWorkspaceMember,
 } from "@/services/workspace.service";
+import { resetDemoWorkspaceData } from "@/services/seed.service";
 import { MESSAGES } from "@/constants/messages";
 
 export async function createWorkspaceAction(input: {
@@ -75,6 +76,32 @@ export async function inviteMemberAction(input: {
     );
     revalidatePath("/settings");
     return { success: true, data: invite };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
+    };
+  }
+}
+
+export async function resetDemoDataAction(workspaceId: string) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
+  }
+  if (!workspaceId || typeof workspaceId !== "string") {
+    return { success: false, error: MESSAGES.GENERIC.VALIDATION_FAILED };
+  }
+
+  try {
+    await requireWorkspaceRole(user.id, workspaceId, "OWNER");
+    await resetDemoWorkspaceData(workspaceId, user.id);
+    revalidatePath("/");
+    revalidatePath("/documents");
+    revalidatePath("/tasks");
+    revalidatePath("/workflows");
+    revalidatePath("/settings");
+    return { success: true };
   } catch (error) {
     return {
       success: false,

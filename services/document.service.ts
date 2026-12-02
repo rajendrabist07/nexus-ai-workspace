@@ -17,7 +17,7 @@ export async function getDocumentsByWorkspace(
   }
   try {
     return await prisma.document.findMany({
-      where: { workspaceId },
+      where: { workspaceId, deletedAt: null },
       orderBy: { updatedAt: "desc" },
       include: {
         author: { select: { name: true, email: true } },
@@ -31,31 +31,55 @@ export async function getDocumentsByWorkspace(
   }
 }
 
+export async function getPublicDocumentBySlug(slug: string) {
+  return prisma.document.findFirst({
+    where: { publicSlug: slug, isPublic: true, deletedAt: null },
+    include: {
+      author: { select: { name: true } },
+      workspace: { select: { name: true } },
+    },
+  });
+}
+
 export async function createDocument(
   authorId: string,
   input: CreateDocumentInput,
 ) {
   await requireWorkspaceRole(authorId, input.workspaceId, "MEMBER");
 
-  const doc = await prisma.document.create({
-    data: {
-      workspaceId: input.workspaceId,
-      authorId,
-      title: input.title,
-      content: input.content,
-      parentId: input.parentId ?? null,
-    },
-  });
+  const doc = await prisma.$transaction(async (tx) => {
+    const created = await tx.document.create({
+      data: {
+        workspaceId: input.workspaceId,
+        authorId,
+        title: input.title,
+        content: input.content,
+        parentId: input.parentId ?? null,
+      },
+    });
 
-  await prisma.activityLog.create({
-    data: {
-      workspaceId: input.workspaceId,
-      userId: authorId,
-      action: "DOCUMENT_CREATED",
-      entityType: "Document",
-      entityId: doc.id,
-      metadata: JSON.stringify({ title: doc.title }),
-    },
+    await tx.documentVersion.create({
+      data: {
+        documentId: created.id,
+        version: created.version,
+        title: created.title,
+        content: created.content,
+        authorId,
+      },
+    });
+
+    await tx.activityLog.create({
+      data: {
+        workspaceId: input.workspaceId,
+        userId: authorId,
+        action: "DOCUMENT_CREATED",
+        entityType: "Document",
+        entityId: created.id,
+        metadata: JSON.stringify({ title: created.title }),
+      },
+    });
+
+    return created;
   });
 
   return doc;
@@ -68,7 +92,7 @@ export async function updateDocument(
   await requireWorkspaceRole(userId, input.workspaceId, "MEMBER");
 
   const existing = await prisma.document.findFirst({
-    where: { id: input.id, workspaceId: input.workspaceId },
+    where: { id: input.id, workspaceId: input.workspaceId, deletedAt: null },
   });
   if (!existing) {
     throw new AppError("NOT_FOUND", 404, "Document not found");
@@ -79,40 +103,105 @@ export async function updateDocument(
       ? crypto.randomBytes(6).toString("hex")
       : existing.publicSlug;
 
-  const result = await prisma.document.updateMany({
-    where: { id: input.id, workspaceId: input.workspaceId },
-    data: {
-      title: input.title ?? existing.title,
-      content: input.content ?? existing.content,
-      isPublic: input.isPublic ?? existing.isPublic,
-      publicSlug,
-      version: { increment: 1 },
-    },
-  });
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await tx.document.updateMany({
+      where: { id: input.id, workspaceId: input.workspaceId, deletedAt: null },
+      data: {
+        title: input.title ?? existing.title,
+        content: input.content ?? existing.content,
+        isPublic: input.isPublic ?? existing.isPublic,
+        publicSlug,
+        version: { increment: 1 },
+      },
+    });
 
-  if (result.count !== 1) {
-    throw new AppError("NOT_FOUND", 404, "Document not found");
-  }
+    if (result.count !== 1) {
+      throw new AppError("NOT_FOUND", 404, "Document not found");
+    }
 
-  const updated = await prisma.document.findFirst({
-    where: { id: input.id, workspaceId: input.workspaceId },
-  });
-  if (!updated) {
-    throw new AppError("NOT_FOUND", 404, "Document not found");
-  }
+    const nextDoc = await tx.document.findFirst({
+      where: { id: input.id, workspaceId: input.workspaceId, deletedAt: null },
+    });
+    if (!nextDoc) {
+      throw new AppError("NOT_FOUND", 404, "Document not found");
+    }
 
-  await prisma.activityLog.create({
-    data: {
-      workspaceId: input.workspaceId,
-      userId,
-      action: "DOCUMENT_UPDATED",
-      entityType: "Document",
-      entityId: updated.id,
-      metadata: JSON.stringify({ version: updated.version }),
-    },
+    await tx.documentVersion.create({
+      data: {
+        documentId: nextDoc.id,
+        version: nextDoc.version,
+        title: nextDoc.title,
+        content: nextDoc.content,
+        authorId: userId,
+      },
+    });
+
+    await tx.activityLog.create({
+      data: {
+        workspaceId: input.workspaceId,
+        userId,
+        action: "DOCUMENT_UPDATED",
+        entityType: "Document",
+        entityId: nextDoc.id,
+        metadata: JSON.stringify({ version: nextDoc.version }),
+      },
+    });
+
+    return nextDoc;
   });
 
   return updated;
+}
+
+export async function getDocumentVersions(
+  workspaceId: string,
+  documentId: string,
+  userId: string,
+) {
+  await requireWorkspaceRole(userId, workspaceId, "VIEWER");
+  const doc = await prisma.document.findFirst({
+    where: { id: documentId, workspaceId, deletedAt: null },
+    select: { id: true },
+  });
+  if (!doc) {
+    throw new AppError("NOT_FOUND", 404, "Document not found");
+  }
+
+  return prisma.documentVersion.findMany({
+    where: { documentId: doc.id },
+    orderBy: { version: "desc" },
+    take: 25,
+  });
+}
+
+export async function restoreDocumentVersion(
+  workspaceId: string,
+  documentId: string,
+  versionId: string,
+  userId: string,
+) {
+  await requireWorkspaceRole(userId, workspaceId, "MEMBER");
+
+  const doc = await prisma.document.findFirst({
+    where: { id: documentId, workspaceId, deletedAt: null },
+  });
+  if (!doc) {
+    throw new AppError("NOT_FOUND", 404, "Document not found");
+  }
+
+  const snapshot = await prisma.documentVersion.findFirst({
+    where: { id: versionId, documentId: doc.id },
+  });
+  if (!snapshot) {
+    throw new AppError("NOT_FOUND", 404, "Document version not found");
+  }
+
+  return updateDocument(userId, {
+    id: doc.id,
+    workspaceId,
+    title: snapshot.title,
+    content: snapshot.content,
+  });
 }
 
 export async function deleteDocument(
@@ -123,8 +212,9 @@ export async function deleteDocument(
   if (userId) {
     await requireWorkspaceRole(userId, workspaceId, "MEMBER");
   }
-  const res = await prisma.document.deleteMany({
-    where: { id: documentId, workspaceId },
+  const res = await prisma.document.updateMany({
+    where: { id: documentId, workspaceId, deletedAt: null },
+    data: { deletedAt: new Date() },
   });
   if (res.count === 0) {
     throw new AppError("NOT_FOUND", 404, "Document not found");

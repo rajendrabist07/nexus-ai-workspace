@@ -2,14 +2,15 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, CreditCard, Mail, Shield, UserPlus } from "lucide-react";
+import { Check, CreditCard, Mail, RotateCcw, Shield, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { PLAN_TIERS, type PlanTierId } from "@/constants/plans";
-import { inviteMemberAction } from "@/actions/workspace";
+import { inviteMemberAction, resetDemoDataAction } from "@/actions/workspace";
 import { upgradePlanAction } from "@/actions/billing";
 
 interface TeamBillingPanelProps {
   workspaceId: string;
+  currentRole: string;
   currentTier: PlanTierId;
   creditsUsed: number;
   monthlyCredits: number;
@@ -32,6 +33,7 @@ interface TeamBillingPanelProps {
 
 export function TeamBillingPanel({
   workspaceId,
+  currentRole,
   currentTier,
   creditsUsed,
   monthlyCredits,
@@ -46,6 +48,22 @@ export function TeamBillingPanel({
   );
   const [inviting, setInviting] = useState(false);
   const [upgrading, setUpgrading] = useState<PlanTierId | null>(null);
+  const [resetting, setResetting] = useState(false);
+
+  async function handleResetDemo() {
+    setResetting(true);
+    try {
+      const res = await resetDemoDataAction(workspaceId);
+      if (!res.success) {
+        toast.error(res.error ?? "Reset failed");
+        return;
+      }
+      toast.success("Demo workspace data restored");
+      router.refresh();
+    } finally {
+      setResetting(false);
+    }
+  }
 
   async function handleInvite(e: FormEvent) {
     e.preventDefault();
@@ -255,6 +273,27 @@ export function TeamBillingPanel({
           </div>
         )}
       </section>
+
+      {currentRole === "OWNER" && (
+        <section className="bg-card border-border flex flex-wrap items-center justify-between gap-4 rounded-xl border p-6">
+          <div>
+            <h2 className="text-base font-semibold">Demo Workspace Data</h2>
+            <p className="text-muted-foreground text-xs">
+              Owner-only action: restore the 2 seeded docs, 6 Kanban tasks, and
+              1 sample workflow.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={resetting}
+            onClick={() => void handleResetDemo()}
+            className="border-border hover:bg-accent inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition disabled:opacity-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>{resetting ? "Resetting..." : "Reset demo data"}</span>
+          </button>
+        </section>
+      )}
     </div>
   );
 }

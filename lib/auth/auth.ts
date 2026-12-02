@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma/client";
 import { PLAN_TIERS } from "@/constants/plans";
 import { logger } from "@/lib/logger";
 import { sendSecurityEmail } from "@/lib/email";
+import { seedDemoWorkspaceData } from "@/services/seed.service";
 
 function resolveTrustedOrigins(request?: Request): string[] {
   const origins = new Set<string>([
@@ -89,7 +90,7 @@ export const auth = betterAuth({
             const periodEnd = new Date(periodStart);
             periodEnd.setMonth(periodEnd.getMonth() + 1);
 
-            await prisma.workspace.create({
+            const createdWorkspace = await prisma.workspace.create({
               data: {
                 name: `${user.name ?? "Personal"}'s Workspace`,
                 slug,
@@ -112,6 +113,8 @@ export const auth = betterAuth({
                 },
               },
             });
+
+            await seedDemoWorkspaceData(createdWorkspace.id, user.id);
 
             await sendSecurityEmail({
               to: user.email,

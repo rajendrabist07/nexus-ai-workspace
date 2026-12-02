@@ -25,7 +25,7 @@ export const PLAN_TIERS = {
       "Up to 25 team members",
       "Custom Workflow Studio chains",
       "Multi-model routing (GPT-4o & Gemini)",
-      "Priority RAG indexing & audit logs",
+      "Usage audit trail (Roadmap: priority RAG indexing)",
     ],
   },
   ENTERPRISE: {
@@ -38,9 +38,9 @@ export const PLAN_TIERS = {
     features: [
       "50,000 AI credits / month",
       "Unlimited team collaboration",
-      "Custom RBAC & SSO readiness",
-      "Dedicated rate limits & SLA",
-      "Full usage audit trail & export",
+      "RBAC roles (OWNER > ADMIN > MEMBER > VIEWER); SSO (Roadmap)",
+      "Higher rate limits; SLA (Roadmap)",
+      "Full usage audit trail (Roadmap: CSV export)",
     ],
   },
 } as const;

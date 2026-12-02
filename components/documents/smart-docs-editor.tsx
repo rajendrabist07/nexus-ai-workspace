@@ -1,20 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Check,
+  Columns2,
+  Eye,
+  ExternalLink,
   FileText,
   Globe,
+  History,
   Loader2,
+  Lock,
+  Pencil,
   Plus,
+  RotateCcw,
   Save,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   createDocumentAction,
   deleteDocumentAction,
+  getDocumentVersionsAction,
+  restoreDocumentVersionAction,
   updateDocumentAction,
 } from "@/actions/document";
 import { apiConfig } from "@/config/api";
@@ -29,10 +41,20 @@ interface DocItem {
   publicSlug: string | null;
 }
 
+interface DocVersionItem {
+  id: string;
+  version: number;
+  title: string;
+  content: string;
+  createdAt: string | Date;
+}
+
 interface SmartDocsEditorProps {
   workspaceId: string;
   initialDocs: DocItem[];
 }
+
+const LANGUAGES = ["Spanish", "Nepali", "French", "German", "Japanese"] as const;
 
 export function SmartDocsEditor({
   workspaceId,
@@ -48,19 +70,67 @@ export function SmartDocsEditor({
 
   const [title, setTitle] = useState(selected?.title ?? "");
   const [content, setContent] = useState(selected?.content ?? "");
-  const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<
+    "saved" | "saving" | "unsaved" | "error"
+  >("saved");
+  const [viewMode, setViewMode] = useState<"edit" | "split" | "preview">("split");
+
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState("");
+  const [aiEngineLabel, setAiEngineLabel] = useState("");
+  const [targetLanguage, setTargetLanguage] = useState<string>("Spanish");
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [versions, setVersions] = useState<DocVersionItem[]>([]);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function selectDoc(doc: DocItem) {
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     setSelectedId(doc.id);
     setTitle(doc.title);
     setContent(doc.content);
+    setSaveState("saved");
     setAiResult("");
+    setHistoryOpen(false);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    };
+  }, []);
+
+  async function persistChanges(docId: string, nextTitle: string, nextContent: string) {
+    setSaveState("saving");
+    const res = await updateDocumentAction({
+      id: docId,
+      workspaceId,
+      title: nextTitle,
+      content: nextContent,
+    });
+    if (!res.success || !res.data) {
+      setSaveState("error");
+      toast.error(res.error ?? "Autosave failed");
+      return;
+    }
+    const updated = res.data as DocItem;
+    setDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+    setSaveState("saved");
+  }
+
+  function scheduleAutosave(docId: string, nextTitle: string, nextContent: string) {
+    setSaveState("unsaved");
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = setTimeout(() => {
+      void persistChanges(docId, nextTitle, nextContent);
+    }, 1200);
   }
 
   async function handleCreateDoc() {
-    setSaving(true);
+    setSaveState("saving");
     try {
       const res = await createDocumentAction({
         workspaceId,
@@ -68,6 +138,7 @@ export function SmartDocsEditor({
         content: "# New Document\n\nStart writing or use Smart AI actions above.",
       });
       if (!res.success || !res.data) {
+        setSaveState("error");
         toast.error(res.error ?? "Could not create document");
         return;
       }
@@ -76,32 +147,16 @@ export function SmartDocsEditor({
       selectDoc(created);
       toast.success("Document created");
       router.refresh();
-    } finally {
-      setSaving(false);
+    } catch {
+      setSaveState("error");
     }
   }
 
-  async function handleSave() {
+  async function handleSaveNow() {
     if (!selected) return;
-    setSaving(true);
-    try {
-      const res = await updateDocumentAction({
-        id: selected.id,
-        workspaceId,
-        title,
-        content,
-      });
-      if (!res.success || !res.data) {
-        toast.error(res.error ?? "Save failed");
-        return;
-      }
-      const updated = res.data as DocItem;
-      setDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-      toast.success(`Saved (v${updated.version})`);
-      router.refresh();
-    } finally {
-      setSaving(false);
-    }
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    await persistChanges(selected.id, title, content);
+    toast.success("Document saved");
   }
 
   async function handleTogglePublic() {
@@ -114,7 +169,11 @@ export function SmartDocsEditor({
     if (res.success && res.data) {
       const updated = res.data as DocItem;
       setDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-      toast.success(updated.isPublic ? "Public link enabled" : "Made private");
+      toast.success(
+        updated.isPublic ? "Public read-only link enabled" : "Document set to Private",
+      );
+    } else {
+      toast.error(res.error ?? "Failed to update visibility");
     }
   }
 
@@ -130,13 +189,57 @@ export function SmartDocsEditor({
         setTitle("");
         setContent("");
       }
-      toast.success("Document deleted");
+      toast.success("Document moved to trash");
       router.refresh();
+    } else {
+      toast.error(res.error ?? "Delete failed");
+    }
+  }
+
+  async function openVersionHistory() {
+    if (!selected) return;
+    setHistoryOpen(true);
+    setLoadingVersions(true);
+    try {
+      const res = await getDocumentVersionsAction(workspaceId, selected.id);
+      if (res.success && Array.isArray(res.data)) {
+        setVersions(res.data as DocVersionItem[]);
+      } else {
+        toast.error(res.error ?? "Could not load version history");
+      }
+    } finally {
+      setLoadingVersions(false);
+    }
+  }
+
+  async function handleRestoreVersion(versionId: string) {
+    if (!selected) return;
+    setRestoringId(versionId);
+    try {
+      const res = await restoreDocumentVersionAction(
+        workspaceId,
+        selected.id,
+        versionId,
+      );
+      if (!res.success || !res.data) {
+        toast.error(res.error ?? "Restore failed");
+        return;
+      }
+      const restored = res.data as DocItem;
+      setDocs((prev) => prev.map((d) => (d.id === restored.id ? restored : d)));
+      setTitle(restored.title);
+      setContent(restored.content);
+      setSaveState("saved");
+      setHistoryOpen(false);
+      toast.success(`Restored as v${restored.version}`);
+      router.refresh();
+    } finally {
+      setRestoringId(null);
     }
   }
 
   async function runAiAction(
-    action: "rewrite" | "summarize" | "translate_ne" | "extract_tasks",
+    action: "rewrite" | "summarize" | "translate" | "extract_tasks",
   ) {
     if (!content.trim()) {
       toast.error("Write some text first");
@@ -147,18 +250,24 @@ export function SmartDocsEditor({
       const res = await fetch(apiConfig.endpoints.aiAssist, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workspaceId, action, text: content }),
+        body: JSON.stringify({
+          workspaceId,
+          action,
+          text: content,
+          targetLanguage: action === "translate" ? targetLanguage : undefined,
+        }),
       });
       const json = (await res.json()) as {
         success: boolean;
         message?: string;
-        data?: { content: string };
+        data?: { content: string; engineLabel?: string };
       };
       if (!res.ok || !json.success) {
         toast.error(json.message ?? "AI assist failed");
         return;
       }
       setAiResult(json.data?.content ?? "");
+      setAiEngineLabel(json.data?.engineLabel ?? "Deterministic demo engine");
     } finally {
       setAiLoading(false);
     }
@@ -170,7 +279,7 @@ export function SmartDocsEditor({
         <button
           type="button"
           onClick={handleCreateDoc}
-          disabled={saving}
+          disabled={saveState === "saving"}
           className="bg-primary text-primary-foreground flex w-full items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition hover:opacity-90"
         >
           <Plus className="h-4 w-4" />
@@ -178,33 +287,43 @@ export function SmartDocsEditor({
         </button>
 
         <div className="space-y-1">
-          {docs.map((doc) => (
-            <div
-              key={doc.id}
-              className={`group flex items-center justify-between rounded-lg px-3 py-2 text-xs transition ${
-                doc.id === selectedId
-                  ? "bg-indigo-500/15 text-indigo-400"
-                  : "hover:bg-accent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => selectDoc(doc)}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          {docs.length === 0 ? (
+            <p className="text-muted-foreground py-4 text-center text-xs">
+              No documents yet.
+            </p>
+          ) : (
+            docs.map((doc) => (
+              <div
+                key={doc.id}
+                className={`group flex items-center justify-between rounded-lg px-3 py-2 text-xs transition ${
+                  doc.id === selectedId
+                    ? "bg-indigo-500/15 text-indigo-400"
+                    : "hover:bg-accent text-muted-foreground hover:text-foreground"
+                }`}
               >
-                <FileText className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate font-medium">{doc.title}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDelete(doc.id)}
-                aria-label="Delete document"
-                className="opacity-0 transition group-hover:opacity-100 hover:text-red-400"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))}
+                <button
+                  type="button"
+                  onClick={() => selectDoc(doc)}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                >
+                  {doc.isPublic ? (
+                    <Globe className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="truncate font-medium">{doc.title}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDelete(doc.id)}
+                  aria-label={`Delete ${doc.title}`}
+                  className="opacity-70 transition group-hover:opacity-100 hover:text-red-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))
+          )}
         </div>
       </div>
 
@@ -222,30 +341,72 @@ export function SmartDocsEditor({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <input
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="min-w-0 flex-1 bg-transparent text-xl font-bold outline-none"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setTitle(next);
+                  scheduleAutosave(selected.id, next, content);
+                }}
+                aria-label="Document title"
+                className="min-w-0 flex-1 bg-transparent text-xl font-bold outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground font-mono text-xs">
-                  v{selected.version}
+                  {saveState === "saving" && "Saving..."}
+                  {saveState === "saved" && (
+                    <span className="inline-flex items-center gap-1 text-emerald-400">
+                      <Check className="h-3 w-3" /> Saved (v{selected.version})
+                    </span>
+                  )}
+                  {saveState === "unsaved" && "Unsaved changes"}
+                  {saveState === "error" && (
+                    <span className="text-red-400">Save error</span>
+                  )}
                 </span>
+
                 <button
                   type="button"
-                  onClick={handleTogglePublic}
+                  onClick={() => void openVersionHistory()}
+                  className="border-border hover:bg-accent inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  <span>History</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePublic()}
                   className={`border-border inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                    selected.isPublic ? "bg-emerald-500/15 text-emerald-400" : ""
+                    selected.isPublic
+                      ? "bg-emerald-500/15 text-emerald-400"
+                      : "hover:bg-accent"
                   }`}
                 >
-                  <Globe className="h-3.5 w-3.5" />
+                  {selected.isPublic ? (
+                    <Globe className="h-3.5 w-3.5" />
+                  ) : (
+                    <Lock className="h-3.5 w-3.5" />
+                  )}
                   <span>{selected.isPublic ? "Public" : "Private"}</span>
                 </button>
+
+                {selected.isPublic && selected.publicSlug && (
+                  <Link
+                    href={`/docs/${selected.publicSlug}`}
+                    target="_blank"
+                    className="border-border hover:bg-accent inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium text-emerald-400"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>View Link</span>
+                  </Link>
+                )}
+
                 <button
                   type="button"
-                  onClick={handleSave}
-                  disabled={saving}
+                  onClick={() => void handleSaveNow()}
+                  disabled={saveState === "saving"}
                   className="bg-primary text-primary-foreground inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition hover:opacity-90"
                 >
-                  {saving ? (
+                  {saveState === "saving" ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Save className="h-3.5 w-3.5" />
@@ -255,48 +416,184 @@ export function SmartDocsEditor({
               </div>
             </div>
 
-            <div className="border-border bg-secondary/40 flex flex-wrap items-center gap-2 rounded-lg border p-2">
-              <span className="flex items-center gap-1 px-2 text-xs font-semibold text-indigo-400">
-                <Sparkles className="h-3.5 w-3.5" />
-                AI Assist:
-              </span>
-              {(
-                [
-                  ["rewrite", "Rewrite"],
-                  ["summarize", "Summarize"],
-                  ["extract_tasks", "Extract Tasks"],
-                  ["translate_ne", "Translate (NE)"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  disabled={aiLoading}
-                  onClick={() => runAiAction(key)}
-                  className="border-border bg-background hover:bg-accent rounded-md border px-2.5 py-1 text-xs font-medium transition"
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="border-border bg-secondary/40 flex flex-wrap items-center gap-2 rounded-lg border p-2">
+                <span className="flex items-center gap-1 px-2 text-xs font-semibold text-indigo-400">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  AI Assist:
+                </span>
+                {(
+                  [
+                    ["rewrite", "Rewrite"],
+                    ["summarize", "Summarize"],
+                    ["extract_tasks", "Extract Tasks"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={aiLoading}
+                    onClick={() => void runAiAction(key)}
+                    className="border-border bg-background hover:bg-accent rounded-md border px-2.5 py-1 text-xs font-medium transition"
+                  >
+                    {label}
+                  </button>
+                ))}
+                <div className="flex items-center gap-1">
+                  <select
+                    value={targetLanguage}
+                    onChange={(e) => setTargetLanguage(e.target.value)}
+                    aria-label="Target translation language"
+                    className="border-border bg-background rounded-md border px-2 py-1 text-xs outline-none"
+                  >
+                    {LANGUAGES.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={aiLoading}
+                    onClick={() => void runAiAction("translate")}
+                    className="border-border bg-background hover:bg-accent rounded-md border px-2.5 py-1 text-xs font-medium transition"
+                  >
+                    Translate
+                  </button>
+                </div>
+              </div>
+
+              <div className="border-border bg-secondary/40 inline-flex rounded-lg border p-1">
+                {(
+                  [
+                    ["edit", "Edit", Pencil],
+                    ["split", "Split", Columns2],
+                    ["preview", "Preview", Eye],
+                  ] as const
+                ).map(([mode, label, Icon]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setViewMode(mode)}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                      viewMode === mode
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="h-3 w-3" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <textarea
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              rows={13}
-              className="border-input bg-background focus:border-ring w-full rounded-xl border p-4 font-mono text-sm leading-relaxed outline-none"
-              placeholder="Write Markdown notes, PRDs, or technical specs..."
-            />
+            {historyOpen && (
+              <div className="border-border bg-secondary/30 space-y-3 rounded-xl border p-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase">
+                    Version History
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryOpen(false)}
+                    aria-label="Close history"
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                {loadingVersions ? (
+                  <div className="flex items-center gap-2 text-xs">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Loading snapshots...</span>
+                  </div>
+                ) : versions.length === 0 ? (
+                  <p className="text-muted-foreground text-xs">
+                    No previous snapshots recorded yet.
+                  </p>
+                ) : (
+                  <div className="max-h-52 space-y-2 overflow-y-auto">
+                    {versions.map((v) => (
+                      <div
+                        key={v.id}
+                        className="border-border bg-background flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold">
+                            v{v.version} — {v.title}
+                          </p>
+                          <p className="text-muted-foreground truncate text-[11px]">
+                            {v.content.slice(0, 100)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={restoringId === v.id}
+                          onClick={() => void handleRestoreVersion(v.id)}
+                          className="border-border hover:bg-accent inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>
+                            {restoringId === v.id ? "Restoring..." : "Restore"}
+                          </span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div
+              className={
+                viewMode === "split"
+                  ? "grid grid-cols-1 gap-4 md:grid-cols-2"
+                  : "block"
+              }
+            >
+              {viewMode !== "preview" && (
+                <textarea
+                  value={content}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setContent(next);
+                    scheduleAutosave(selected.id, title, next);
+                  }}
+                  rows={14}
+                  aria-label="Markdown editor"
+                  className="border-input bg-background focus-visible:border-ring w-full rounded-xl border p-4 font-mono text-sm leading-relaxed outline-none"
+                  placeholder="Write Markdown notes, PRDs, or technical specs..."
+                />
+              )}
+
+              {viewMode !== "edit" && (
+                <div className="border-border bg-secondary/20 min-h-[320px] overflow-y-auto rounded-xl border p-4">
+                  <MarkdownRenderer content={content || "_Nothing to preview yet._"} />
+                </div>
+              )}
+            </div>
 
             {aiResult && (
               <div className="border-indigo-500/30 bg-indigo-500/10 rounded-xl border p-4">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-indigo-400">
-                    AI Output
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-indigo-400">
+                      AI Output
+                    </span>
+                    {aiEngineLabel && (
+                      <span className="text-muted-foreground font-mono text-[10px]">
+                        ({aiEngineLabel})
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setContent((prev) => `${prev}\n\n${aiResult}`)}
+                    onClick={() => {
+                      const next = `${content}\n\n${aiResult}`;
+                      setContent(next);
+                      scheduleAutosave(selected.id, title, next);
+                    }}
                     className="text-xs font-medium text-indigo-400 underline"
                   >
                     Append to document

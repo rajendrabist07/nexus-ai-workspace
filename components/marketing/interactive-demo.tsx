@@ -40,7 +40,7 @@ const FAQS = [
   },
   {
     q: "How is multi-tenant data isolation enforced?",
-    a: "Every query and Server Action validates the authenticated session and checks Workspace Membership + RBAC permissions (OWNER, ADMIN, MEMBER, VIEWER) on the server before touching any workspace record.",
+    a: "Every route handler and Server Action authenticates the session, calls requireWorkspaceRole(userId, workspaceId, minRole) against Membership, and scopes all Prisma queries by composite { id, workspaceId } keys. Cross-tenant isolation, VIEWER read-only enforcement, and concurrent credit deduction are verified in tests/security.integration.test.ts.",
   },
   {
     q: "How are AI credits metered?",
@@ -80,7 +80,7 @@ export function InteractivePlayground() {
         </div>
         <span className="text-muted-foreground inline-flex items-center gap-1 font-mono text-[11px]">
           <Sparkles className="h-3 w-3 text-indigo-400" />
-          Interactive Preview
+          Simulated preview
         </span>
       </div>
 
@@ -127,6 +127,9 @@ export function PricingSection() {
           onChange={(e) => setSeats(Number(e.target.value))}
           className="mt-2 w-full accent-indigo-500"
         />
+        <p className="text-muted-foreground mt-1.5 text-[11px]">
+          Formula: Base plan + $4/seat above 5 seats (Starter stays $0 up to 3 seats)
+        </p>
       </div>
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-3">

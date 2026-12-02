@@ -112,3 +112,12 @@ button:not(:disabled),
 a[href] {
   cursor: pointer;
 }
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
