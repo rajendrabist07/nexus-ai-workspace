@@ -39,6 +39,12 @@ export const breakdownGoalSchema = z.object({
   projectId: z.string().optional().nullable(),
 });
 
+export const deleteTaskSchema = z.object({
+  id: z.string().min(1),
+  workspaceId: z.string().min(1),
+});
+
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
+export type DeleteTaskInput = z.infer<typeof deleteTaskSchema>;
 export type BreakdownGoalInput = z.infer<typeof breakdownGoalSchema>;

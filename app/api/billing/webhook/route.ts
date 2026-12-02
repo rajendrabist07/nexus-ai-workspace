@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { env } from "@/lib/env";
@@ -10,10 +11,24 @@ const webhookSchema = z.object({
   tier: z.enum(["FREE", "PRO", "ENTERPRISE"]),
 });
 
+function timingSafeMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 export async function POST(request: Request) {
   try {
+    if (!env.STRIPE_WEBHOOK_SECRET) {
+      return NextResponse.json(
+        { success: false, message: "Billing webhook is not configured" },
+        { status: 503 },
+      );
+    }
+
     const signature = request.headers.get("x-webhook-signature");
-    if (env.STRIPE_WEBHOOK_SECRET && signature !== env.STRIPE_WEBHOOK_SECRET) {
+    if (!signature || !timingSafeMatch(signature, env.STRIPE_WEBHOOK_SECRET)) {
       return NextResponse.json(
         { success: false, message: "Invalid webhook signature" },
         { status: 401 },

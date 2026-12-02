@@ -1,6 +1,5 @@
-import { describe, it } from "node:test";
-import assert from "node:assert/strict";
-import { hasPermission } from "../constants/roles";
+import { describe, expect, it } from "vitest";
+import { hasMinRole, hasPermission } from "../constants/roles";
 import { checkRateLimit, clearRateLimitStore } from "../lib/rate-limit";
 import { createWorkspaceSchema } from "../lib/validations/workspace";
 import { aiChatRequestSchema } from "../lib/validations/ai";
@@ -9,17 +8,26 @@ import { deterministicTaskBreakdown } from "../lib/ai/prompts";
 import { generateAiCompletion } from "../lib/ai/providers";
 
 describe("RBAC Permissions Matrix", () => {
+  it("enforces role hierarchy OWNER > ADMIN > MEMBER > VIEWER", () => {
+    expect(hasMinRole("OWNER", "ADMIN")).toBe(true);
+    expect(hasMinRole("ADMIN", "MEMBER")).toBe(true);
+    expect(hasMinRole("MEMBER", "VIEWER")).toBe(true);
+    expect(hasMinRole("VIEWER", "MEMBER")).toBe(false);
+    expect(hasMinRole("MEMBER", "ADMIN")).toBe(false);
+    expect(hasMinRole("ADMIN", "OWNER")).toBe(false);
+  });
+
   it("grants OWNER full permissions including billing and deletion", () => {
-    assert.equal(hasPermission("OWNER", "workspace:delete"), true);
-    assert.equal(hasPermission("OWNER", "billing:manage"), true);
-    assert.equal(hasPermission("OWNER", "ai:execute"), true);
+    expect(hasPermission("OWNER", "workspace:delete")).toBe(true);
+    expect(hasPermission("OWNER", "billing:manage")).toBe(true);
+    expect(hasPermission("OWNER", "ai:execute")).toBe(true);
   });
 
   it("restricts VIEWER to read-only access", () => {
-    assert.equal(hasPermission("VIEWER", "content:read"), true);
-    assert.equal(hasPermission("VIEWER", "content:write"), false);
-    assert.equal(hasPermission("VIEWER", "ai:execute"), false);
-    assert.equal(hasPermission("VIEWER", "billing:manage"), false);
+    expect(hasPermission("VIEWER", "content:read")).toBe(true);
+    expect(hasPermission("VIEWER", "content:write")).toBe(false);
+    expect(hasPermission("VIEWER", "ai:execute")).toBe(false);
+    expect(hasPermission("VIEWER", "billing:manage")).toBe(false);
   });
 });
 
@@ -29,13 +37,13 @@ describe("Zod Validation Schemas", () => {
       name: "Nexus Engineering",
       slug: "nexus-engineering",
     });
-    assert.equal(valid.success, true);
+    expect(valid.success).toBe(true);
 
     const invalid = createWorkspaceSchema.safeParse({
       name: "Nexus Engineering",
       slug: "Invalid Slug!",
     });
-    assert.equal(invalid.success, false);
+    expect(invalid.success).toBe(false);
   });
 
   it("validates AI chat payload and task breakdown goal", () => {
@@ -43,13 +51,13 @@ describe("Zod Validation Schemas", () => {
       workspaceId: "ws_123",
       message: "Summarize Q4 engineering spec",
     });
-    assert.equal(chat.success, true);
+    expect(chat.success).toBe(true);
 
     const goal = breakdownGoalSchema.safeParse({
       workspaceId: "ws_123",
       goal: "Ship multi-tenant billing dashboard",
     });
-    assert.equal(goal.success, true);
+    expect(goal.success).toBe(true);
   });
 });
 
@@ -57,11 +65,11 @@ describe("Rate Limiter", () => {
   it("blocks requests exceeding the configured window limit", () => {
     clearRateLimitStore();
     const key = "test:user";
-    assert.equal(checkRateLimit(key, 2, 60_000).allowed, true);
-    assert.equal(checkRateLimit(key, 2, 60_000).allowed, true);
+    expect(checkRateLimit(key, 2, 60_000).allowed).toBe(true);
+    expect(checkRateLimit(key, 2, 60_000).allowed).toBe(true);
     const third = checkRateLimit(key, 2, 60_000);
-    assert.equal(third.allowed, false);
-    assert.equal(third.remaining, 0);
+    expect(third.allowed).toBe(false);
+    expect(third.remaining).toBe(0);
   });
 });
 
@@ -70,8 +78,8 @@ describe("AI Engine & Task Orchestration", () => {
     const subtasks = deterministicTaskBreakdown(
       "Build multi-tenant SSO and billing portal",
     );
-    assert.equal(subtasks.length, 4);
-    assert.ok(subtasks[0].estimatedHours > 0);
+    expect(subtasks.length).toBe(4);
+    expect(subtasks[0].estimatedHours).toBeGreaterThan(0);
   });
 
   it("generates grounded fallback completion without external API keys", async () => {
@@ -88,8 +96,8 @@ describe("AI Engine & Task Orchestration", () => {
         },
       ],
     });
-    assert.equal(res.provider, "nexus-fallback");
-    assert.ok(res.tokens > 0);
-    assert.ok(res.content.includes("Q4 Spec"));
+    expect(res.provider).toBe("nexus-fallback");
+    expect(res.tokens).toBeGreaterThan(0);
+    expect(res.content).toContain("Q4 Spec");
   });
 });

@@ -1,16 +1,35 @@
 import { prisma } from "@/lib/prisma/client";
 import { generateAiCompletion } from "@/lib/ai/providers";
-import { checkAndConsumeCredits } from "@/services/billing.service";
+import {
+  finalizeCredits,
+  refundCredits,
+  reserveCredits,
+} from "@/services/billing.service";
+import { requireWorkspaceRole } from "@/services/authz.service";
+import { AppError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import type {
   CreateWorkflowInput,
   RunWorkflowInput,
 } from "@/lib/validations/workflow";
 
-export async function getWorkflowsByWorkspace(workspaceId: string) {
+export async function getWorkflowsByWorkspace(
+  workspaceId: string,
+  userId?: string,
+) {
+  if (userId) {
+    await requireWorkspaceRole(userId, workspaceId, "VIEWER");
+  }
   try {
     return await prisma.aiWorkflow.findMany({
-      where: { workspaceId },
+      where: {
+        workspaceId,
+        ...(userId
+          ? {
+              OR: [{ isShared: true }, { createdById: userId }],
+            }
+          : {}),
+      },
       orderBy: { createdAt: "desc" },
       include: {
         createdBy: { select: { name: true, email: true } },
@@ -28,6 +47,8 @@ export async function createWorkflow(
   userId: string,
   input: CreateWorkflowInput,
 ) {
+  await requireWorkspaceRole(userId, input.workspaceId, "MEMBER");
+
   return prisma.aiWorkflow.create({
     data: {
       workspaceId: input.workspaceId,
@@ -42,36 +63,57 @@ export async function createWorkflow(
 }
 
 export async function executeWorkflow(userId: string, input: RunWorkflowInput) {
+  await requireWorkspaceRole(userId, input.workspaceId, "MEMBER");
+
   const workflow = await prisma.aiWorkflow.findFirst({
-    where: { id: input.workflowId, workspaceId: input.workspaceId },
+    where: {
+      id: input.workflowId,
+      workspaceId: input.workspaceId,
+      OR: [{ isShared: true }, { createdById: userId }],
+    },
   });
   if (!workflow) {
-    throw new Error("Workflow not found");
+    throw new AppError("NOT_FOUND", 404, "Workflow not found");
   }
 
   const compiledPrompt = workflow.promptTemplate.includes("{{input}}")
     ? workflow.promptTemplate.replace(/\{\{input\}\}/g, input.input)
     : `${workflow.promptTemplate}\n\nInput:\n${input.input}`;
 
-  const result = await generateAiCompletion({
-    model: "nexus-reasoner-1",
-    systemPrompt: `Execute workflow "${workflow.name}".`,
-    userPrompt: compiledPrompt,
-  });
-
-  await checkAndConsumeCredits({
+  const cost = 2;
+  const reservation = await reserveCredits({
     workspaceId: input.workspaceId,
     userId,
     action: `WORKFLOW_RUN:${workflow.name}`,
-    model: result.model,
-    tokens: result.tokens,
-    credits: 2,
+    model: "nexus-reasoner-1",
+    credits: cost,
   });
 
-  await prisma.aiWorkflow.update({
-    where: { id: workflow.id },
-    data: { runCount: { increment: 1 } },
-  });
+  try {
+    const result = await generateAiCompletion({
+      model: "nexus-reasoner-1",
+      systemPrompt: `Execute workflow "${workflow.name}".`,
+      userPrompt: compiledPrompt,
+    });
 
-  return result;
+    await finalizeCredits({
+      usageLogId: reservation.id,
+      model: result.model,
+      tokens: result.tokens,
+    });
+
+    await prisma.aiWorkflow.updateMany({
+      where: { id: workflow.id, workspaceId: input.workspaceId },
+      data: { runCount: { increment: 1 } },
+    });
+
+    return result;
+  } catch (err) {
+    await refundCredits({
+      workspaceId: input.workspaceId,
+      usageLogId: reservation.id,
+      credits: cost,
+    });
+    throw err;
+  }
 }

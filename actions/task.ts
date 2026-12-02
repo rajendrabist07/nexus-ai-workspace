@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth-session";
 import {
   breakdownGoalSchema,
   createTaskSchema,
+  deleteTaskSchema,
   updateTaskSchema,
   type CreateTaskInput,
   type UpdateTaskInput,
@@ -16,7 +17,10 @@ import {
   orchestrateGoalIntoTasks,
   updateTask,
 } from "@/services/task.service";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { apiConfig } from "@/config/api";
 import { MESSAGES } from "@/constants/messages";
+import { toActionError } from "@/lib/errors";
 
 export async function createTaskAction(input: CreateTaskInput) {
   const user = await getCurrentUser();
@@ -26,7 +30,8 @@ export async function createTaskAction(input: CreateTaskInput) {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
     };
   }
 
@@ -41,10 +46,7 @@ export async function createTaskAction(input: CreateTaskInput) {
     revalidatePath("/");
     return { success: true, data: task };
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }
 
@@ -56,7 +58,8 @@ export async function updateTaskAction(input: UpdateTaskInput) {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
     };
   }
 
@@ -66,15 +69,12 @@ export async function updateTaskAction(input: UpdateTaskInput) {
       parsed.data.workspaceId,
       "content:write",
     );
-    const task = await updateTask(parsed.data);
+    const task = await updateTask(parsed.data, user.id);
     revalidatePath("/tasks");
     revalidatePath("/");
     return { success: true, data: task };
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }
 
@@ -82,16 +82,26 @@ export async function deleteTaskAction(workspaceId: string, taskId: string) {
   const user = await getCurrentUser();
   if (!user) return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
 
+  const parsed = deleteTaskSchema.safeParse({ workspaceId, id: taskId });
+  if (!parsed.success) {
+    return {
+      success: false,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+    };
+  }
+
   try {
-    await requireWorkspacePermission(user.id, workspaceId, "content:write");
-    await deleteTask(workspaceId, taskId);
+    await requireWorkspacePermission(
+      user.id,
+      parsed.data.workspaceId,
+      "content:write",
+    );
+    await deleteTask(parsed.data.workspaceId, parsed.data.id, user.id);
     revalidatePath("/tasks");
     return { success: true };
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }
 
@@ -107,8 +117,23 @@ export async function breakdownGoalAction(input: {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
     };
+  }
+
+  const userRate = checkRateLimit(
+    `ai:tasks:${user.id}`,
+    apiConfig.rateLimit.aiRequestsPerMinute,
+    60_000,
+  );
+  const wsRate = checkRateLimit(
+    `ai:ws:${parsed.data.workspaceId}`,
+    apiConfig.rateLimit.aiRequestsPerMinute * 2,
+    60_000,
+  );
+  if (!userRate.allowed || !wsRate.allowed) {
+    return { success: false, error: MESSAGES.AI.RATE_LIMITED };
   }
 
   try {
@@ -122,10 +147,6 @@ export async function breakdownGoalAction(input: {
     revalidatePath("/");
     return { success: true, data: tasks };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : MESSAGES.GENERIC.SERVER_ERROR;
-    return {
-      success: false,
-      error: msg === "QUOTA_EXCEEDED" ? MESSAGES.AI.QUOTA_EXCEEDED : msg,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }

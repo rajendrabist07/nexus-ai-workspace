@@ -30,10 +30,10 @@ function resolveTrustedOrigins(request?: Request): string[] {
 
   const reqOrigin = request?.headers.get("origin");
   if (
+    process.env.NODE_ENV !== "production" &&
     reqOrigin &&
     (reqOrigin.startsWith("http://localhost:") ||
-      reqOrigin.startsWith("http://127.0.0.1:") ||
-      reqOrigin.endsWith(".vercel.app"))
+      reqOrigin.startsWith("http://127.0.0.1:"))
   ) {
     origins.add(reqOrigin);
   }

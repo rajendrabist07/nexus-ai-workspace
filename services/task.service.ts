@@ -1,7 +1,13 @@
 import { prisma } from "@/lib/prisma/client";
 import { deterministicTaskBreakdown } from "@/lib/ai/prompts";
 import { generateAiCompletion } from "@/lib/ai/providers";
-import { checkAndConsumeCredits } from "@/services/billing.service";
+import {
+  finalizeCredits,
+  refundCredits,
+  reserveCredits,
+} from "@/services/billing.service";
+import { requireWorkspaceRole } from "@/services/authz.service";
+import { AppError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import type {
   BreakdownGoalInput,
@@ -9,7 +15,13 @@ import type {
   UpdateTaskInput,
 } from "@/lib/validations/task";
 
-export async function getTasksByWorkspace(workspaceId: string) {
+export async function getTasksByWorkspace(
+  workspaceId: string,
+  userId?: string,
+) {
+  if (userId) {
+    await requireWorkspaceRole(userId, workspaceId, "VIEWER");
+  }
   try {
     return await prisma.task.findMany({
       where: { workspaceId },
@@ -28,6 +40,8 @@ export async function getTasksByWorkspace(workspaceId: string) {
 }
 
 export async function createTask(userId: string, input: CreateTaskInput) {
+  await requireWorkspaceRole(userId, input.workspaceId, "MEMBER");
+
   const task = await prisma.task.create({
     data: {
       workspaceId: input.workspaceId,
@@ -56,16 +70,20 @@ export async function createTask(userId: string, input: CreateTaskInput) {
   return task;
 }
 
-export async function updateTask(input: UpdateTaskInput) {
+export async function updateTask(input: UpdateTaskInput, userId?: string) {
+  if (userId) {
+    await requireWorkspaceRole(userId, input.workspaceId, "MEMBER");
+  }
+
   const existing = await prisma.task.findFirst({
     where: { id: input.id, workspaceId: input.workspaceId },
   });
   if (!existing) {
-    throw new Error("Task not found");
+    throw new AppError("NOT_FOUND", 404, "Task not found");
   }
 
-  return prisma.task.update({
-    where: { id: existing.id },
+  const result = await prisma.task.updateMany({
+    where: { id: input.id, workspaceId: input.workspaceId },
     data: {
       title: input.title ?? existing.title,
       description:
@@ -81,32 +99,72 @@ export async function updateTask(input: UpdateTaskInput) {
       tags: input.tags ?? existing.tags,
     },
   });
+
+  if (result.count !== 1) {
+    throw new AppError("NOT_FOUND", 404, "Task not found");
+  }
+
+  const updated = await prisma.task.findFirst({
+    where: { id: input.id, workspaceId: input.workspaceId },
+  });
+  if (!updated) {
+    throw new AppError("NOT_FOUND", 404, "Task not found");
+  }
+  return updated;
 }
 
-export async function deleteTask(workspaceId: string, taskId: string) {
-  return prisma.task.deleteMany({
+export async function deleteTask(
+  workspaceId: string,
+  taskId: string,
+  userId?: string,
+) {
+  if (userId) {
+    await requireWorkspaceRole(userId, workspaceId, "MEMBER");
+  }
+  const res = await prisma.task.deleteMany({
     where: { id: taskId, workspaceId },
   });
+  if (res.count === 0) {
+    throw new AppError("NOT_FOUND", 404, "Task not found");
+  }
+  return res;
 }
 
 export async function orchestrateGoalIntoTasks(
   userId: string,
   input: BreakdownGoalInput,
 ) {
-  const aiResult = await generateAiCompletion({
-    model: "nexus-reasoner-1",
-    systemPrompt: "Break down the goal into structured engineering tasks.",
-    userPrompt: input.goal,
-  });
+  await requireWorkspaceRole(userId, input.workspaceId, "MEMBER");
 
-  await checkAndConsumeCredits({
+  const cost = 2;
+  const reservation = await reserveCredits({
     workspaceId: input.workspaceId,
     userId,
     action: "AI_TASK_BREAKDOWN",
-    model: aiResult.model,
-    tokens: aiResult.tokens,
-    credits: 2,
+    model: "nexus-reasoner-1",
+    credits: cost,
   });
+
+  let aiResult;
+  try {
+    aiResult = await generateAiCompletion({
+      model: "nexus-reasoner-1",
+      systemPrompt: "Break down the goal into structured engineering tasks.",
+      userPrompt: input.goal,
+    });
+    await finalizeCredits({
+      usageLogId: reservation.id,
+      model: aiResult.model,
+      tokens: aiResult.tokens,
+    });
+  } catch (err) {
+    await refundCredits({
+      workspaceId: input.workspaceId,
+      usageLogId: reservation.id,
+      credits: cost,
+    });
+    throw err;
+  }
 
   const subtasks = deterministicTaskBreakdown(input.goal);
 

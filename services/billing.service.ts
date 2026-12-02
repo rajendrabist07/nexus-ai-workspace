@@ -1,19 +1,19 @@
 import { prisma } from "@/lib/prisma/client";
 import { PLAN_TIERS, type PlanTierId } from "@/constants/plans";
 import { logger } from "@/lib/logger";
+import { AppError } from "@/lib/errors";
+import { MESSAGES } from "@/constants/messages";
+import { requireWorkspaceRole } from "@/services/authz.service";
 
 export async function ensureSubscription(workspaceId: string) {
-  const existing = await prisma.subscription.findUnique({
-    where: { workspaceId },
-  });
-  if (existing) return existing;
-
   const periodStart = new Date();
   const periodEnd = new Date(periodStart);
   periodEnd.setMonth(periodEnd.getMonth() + 1);
 
-  return prisma.subscription.create({
-    data: {
+  return prisma.subscription.upsert({
+    where: { workspaceId },
+    update: {},
+    create: {
       workspaceId,
       tier: "FREE",
       status: "ACTIVE",
@@ -25,6 +25,81 @@ export async function ensureSubscription(workspaceId: string) {
   });
 }
 
+export async function reserveCredits(params: {
+  workspaceId: string;
+  userId: string;
+  action: string;
+  model: string;
+  credits: number;
+}) {
+  if (params.credits <= 0) {
+    throw new AppError("VALIDATION_ERROR", 400, "Credit cost must be positive.");
+  }
+
+  await ensureSubscription(params.workspaceId);
+
+  return prisma.$transaction(async (tx) => {
+    const updatedRows = await tx.$executeRaw`
+      UPDATE "Subscription"
+      SET "creditsUsed" = "creditsUsed" + ${params.credits}, "updatedAt" = NOW()
+      WHERE "workspaceId" = ${params.workspaceId}
+        AND "creditsUsed" + ${params.credits} <= "monthlyCredits"
+    `;
+
+    if (updatedRows !== 1) {
+      throw new AppError("QUOTA_EXCEEDED", 402, MESSAGES.AI.QUOTA_EXCEEDED);
+    }
+
+    const usageLog = await tx.usageLog.create({
+      data: {
+        workspaceId: params.workspaceId,
+        userId: params.userId,
+        action: params.action,
+        model: params.model,
+        tokens: 0,
+        credits: params.credits,
+        status: "RESERVED",
+      },
+    });
+
+    return usageLog;
+  });
+}
+
+export async function finalizeCredits(params: {
+  usageLogId: string;
+  model: string;
+  tokens: number;
+}) {
+  return prisma.usageLog.update({
+    where: { id: params.usageLogId },
+    data: {
+      model: params.model,
+      tokens: params.tokens,
+      status: "COMPLETED",
+    },
+  });
+}
+
+export async function refundCredits(params: {
+  workspaceId: string;
+  usageLogId: string;
+  credits: number;
+}) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      UPDATE "Subscription"
+      SET "creditsUsed" = GREATEST(0, "creditsUsed" - ${params.credits}), "updatedAt" = NOW()
+      WHERE "workspaceId" = ${params.workspaceId}
+    `;
+
+    return tx.usageLog.update({
+      where: { id: params.usageLogId },
+      data: { status: "REFUNDED" },
+    });
+  });
+}
+
 export async function checkAndConsumeCredits(params: {
   workspaceId: string;
   userId: string;
@@ -33,40 +108,39 @@ export async function checkAndConsumeCredits(params: {
   tokens: number;
   credits: number;
 }) {
-  const sub = await ensureSubscription(params.workspaceId);
-  if (sub.creditsUsed + params.credits > sub.monthlyCredits) {
-    throw new Error("QUOTA_EXCEEDED");
-  }
+  const reserved = await reserveCredits({
+    workspaceId: params.workspaceId,
+    userId: params.userId,
+    action: params.action,
+    model: params.model,
+    credits: params.credits,
+  });
 
-  const [updated] = await prisma.$transaction([
-    prisma.subscription.update({
-      where: { id: sub.id },
-      data: { creditsUsed: { increment: params.credits } },
-    }),
-    prisma.usageLog.create({
-      data: {
-        workspaceId: params.workspaceId,
-        userId: params.userId,
-        action: params.action,
-        model: params.model,
-        tokens: params.tokens,
-        credits: params.credits,
-      },
-    }),
-  ]);
+  await finalizeCredits({
+    usageLogId: reserved.id,
+    model: params.model,
+    tokens: params.tokens,
+  });
 
-  return updated;
+  return prisma.subscription.findUnique({
+    where: { workspaceId: params.workspaceId },
+  });
 }
 
 export async function upgradeWorkspacePlan(
   workspaceId: string,
   tier: PlanTierId,
+  actorUserId?: string,
 ) {
+  if (actorUserId) {
+    await requireWorkspaceRole(actorUserId, workspaceId, "OWNER");
+  }
+
   const plan = PLAN_TIERS[tier];
-  const sub = await ensureSubscription(workspaceId);
+  await ensureSubscription(workspaceId);
 
   return prisma.subscription.update({
-    where: { id: sub.id },
+    where: { workspaceId },
     data: {
       tier,
       monthlyCredits: plan.monthlyCredits,
@@ -75,7 +149,13 @@ export async function upgradeWorkspacePlan(
   });
 }
 
-export async function getBillingSummary(workspaceId: string) {
+export async function getBillingSummary(
+  workspaceId: string,
+  userId?: string,
+) {
+  if (userId) {
+    await requireWorkspaceRole(userId, workspaceId, "VIEWER");
+  }
   try {
     const subscription = await ensureSubscription(workspaceId);
     const logs = await prisma.usageLog.findMany({

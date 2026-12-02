@@ -254,6 +254,7 @@ model UsageLog {
   model       String
   tokens      Int       @default(0)
   credits     Int       @default(1)
+  status      String    @default("COMPLETED")
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   workspaceId String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)

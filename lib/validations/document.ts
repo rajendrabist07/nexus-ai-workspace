@@ -19,5 +19,11 @@ export const updateDocumentSchema = z.object({
   isPublic: z.boolean().optional(),
 });
 
+export const deleteDocumentSchema = z.object({
+  id: z.string().min(1),
+  workspaceId: z.string().min(1),
+});
+
 export type CreateDocumentInput = z.infer<typeof createDocumentSchema>;
 export type UpdateDocumentInput = z.infer<typeof updateDocumentSchema>;
+export type DeleteDocumentInput = z.infer<typeof deleteDocumentSchema>;

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { prisma } from "@/lib/prisma/client";
 import { PLAN_TIERS } from "@/constants/plans";
 import { logger } from "@/lib/logger";
+import { requireWorkspaceRole } from "@/services/authz.service";
 import type {
   CreateWorkspaceInput,
   UpdateWorkspaceInput,
@@ -48,29 +49,6 @@ export async function createWorkspaceForUser(
   });
 }
 
-export async function createWorkspace(data: CreateWorkspaceInput) {
-  return prisma.workspace.create({
-    data: {
-      name: data.name,
-      slug: data.slug,
-      description: data.description,
-    },
-  });
-}
-
-export async function getWorkspaces() {
-  try {
-    return await prisma.workspace.findMany({
-      orderBy: { createdAt: "desc" },
-    });
-  } catch (error) {
-    logger.warn("Database unavailable in getWorkspaces", "workspace.service", {
-      error: String(error),
-    });
-    return [];
-  }
-}
-
 export async function getWorkspacesByUserId(userId: string) {
   try {
     return await prisma.workspace.findMany({
@@ -111,7 +89,13 @@ export async function getWorkspacesByUserId(userId: string) {
   }
 }
 
-export async function getWorkspaceOverview(workspaceId: string) {
+export async function getWorkspaceOverview(
+  workspaceId: string,
+  userId?: string,
+) {
+  if (userId) {
+    await requireWorkspaceRole(userId, workspaceId, "VIEWER");
+  }
   try {
     const [
       projectCount,
@@ -165,7 +149,13 @@ export async function getWorkspaceOverview(workspaceId: string) {
   }
 }
 
-export async function getWorkspaceMembers(workspaceId: string) {
+export async function getWorkspaceMembers(
+  workspaceId: string,
+  userId?: string,
+) {
+  if (userId) {
+    await requireWorkspaceRole(userId, workspaceId, "VIEWER");
+  }
   try {
     const [members, invites] = await Promise.all([
       prisma.membership.findMany({
@@ -197,6 +187,8 @@ export async function inviteWorkspaceMember(
   email: string,
   role: "ADMIN" | "MEMBER" | "VIEWER",
 ) {
+  await requireWorkspaceRole(invitedByUserId, workspaceId, "ADMIN");
+
   const token = crypto.randomBytes(24).toString("hex");
   const expiresAt = new Date();
   expiresAt.setDate(expiresAt.getDate() + 7);
@@ -233,10 +225,16 @@ export async function getWorkspaceBySlug(slug: string) {
   }
 }
 
-export async function updateWorkspace(id: string, data: UpdateWorkspaceInput) {
-  return prisma.workspace.update({ where: { id }, data });
+export async function updateWorkspace(
+  userId: string,
+  workspaceId: string,
+  data: UpdateWorkspaceInput,
+) {
+  await requireWorkspaceRole(userId, workspaceId, "ADMIN");
+  return prisma.workspace.update({ where: { id: workspaceId }, data });
 }
 
-export async function deleteWorkspace(id: string) {
-  return prisma.workspace.delete({ where: { id } });
+export async function deleteWorkspace(userId: string, workspaceId: string) {
+  await requireWorkspaceRole(userId, workspaceId, "OWNER");
+  return prisma.workspace.delete({ where: { id: workspaceId } });
 }

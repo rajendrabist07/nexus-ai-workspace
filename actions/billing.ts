@@ -6,6 +6,7 @@ import { updatePlanSchema } from "@/lib/validations/billing";
 import { requireWorkspacePermission } from "@/services/authz.service";
 import { upgradeWorkspacePlan } from "@/services/billing.service";
 import { MESSAGES } from "@/constants/messages";
+import { toActionError } from "@/lib/errors";
 
 export async function upgradePlanAction(input: {
   workspaceId: string;
@@ -18,7 +19,8 @@ export async function upgradePlanAction(input: {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
     };
   }
 
@@ -31,14 +33,12 @@ export async function upgradePlanAction(input: {
     const sub = await upgradeWorkspacePlan(
       parsed.data.workspaceId,
       parsed.data.tier,
+      user.id,
     );
     revalidatePath("/settings");
     revalidatePath("/");
     return { success: true, data: sub };
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }

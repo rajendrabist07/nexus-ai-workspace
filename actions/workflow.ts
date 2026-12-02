@@ -8,7 +8,10 @@ import {
 } from "@/lib/validations/workflow";
 import { requireWorkspacePermission } from "@/services/authz.service";
 import { createWorkflow, executeWorkflow } from "@/services/workflow.service";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { apiConfig } from "@/config/api";
 import { MESSAGES } from "@/constants/messages";
+import { toActionError } from "@/lib/errors";
 
 export async function createWorkflowAction(input: {
   workspaceId: string;
@@ -25,7 +28,8 @@ export async function createWorkflowAction(input: {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
     };
   }
 
@@ -39,10 +43,7 @@ export async function createWorkflowAction(input: {
     revalidatePath("/workflows");
     return { success: true, data: wf };
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }
 
@@ -58,8 +59,23 @@ export async function runWorkflowAction(input: {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
     };
+  }
+
+  const userRate = checkRateLimit(
+    `ai:workflow:${user.id}`,
+    apiConfig.rateLimit.aiRequestsPerMinute,
+    60_000,
+  );
+  const wsRate = checkRateLimit(
+    `ai:ws:${parsed.data.workspaceId}`,
+    apiConfig.rateLimit.aiRequestsPerMinute * 2,
+    60_000,
+  );
+  if (!userRate.allowed || !wsRate.allowed) {
+    return { success: false, error: MESSAGES.AI.RATE_LIMITED };
   }
 
   try {
@@ -73,10 +89,6 @@ export async function runWorkflowAction(input: {
     revalidatePath("/settings");
     return { success: true, data: result };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : MESSAGES.GENERIC.SERVER_ERROR;
-    return {
-      success: false,
-      error: msg === "QUOTA_EXCEEDED" ? MESSAGES.AI.QUOTA_EXCEEDED : msg,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }

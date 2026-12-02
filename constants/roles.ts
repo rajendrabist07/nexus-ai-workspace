@@ -7,6 +7,13 @@ export const ROLES = {
 
 export type WorkspaceRole = (typeof ROLES)[keyof typeof ROLES];
 
+export const ROLE_HIERARCHY: Record<WorkspaceRole, number> = {
+  OWNER: 4,
+  ADMIN: 3,
+  MEMBER: 2,
+  VIEWER: 1,
+};
+
 export type Permission =
   | "workspace:delete"
   | "workspace:update"
@@ -36,6 +43,16 @@ const ROLE_PERMISSIONS: Record<WorkspaceRole, readonly Permission[]> = {
   MEMBER: ["content:write", "content:read", "ai:execute"],
   VIEWER: ["content:read"],
 };
+
+export function hasMinRole(
+  role: WorkspaceRole | string | undefined | null,
+  minRole: WorkspaceRole,
+): boolean {
+  if (!role || !(role in ROLE_HIERARCHY)) {
+    return false;
+  }
+  return ROLE_HIERARCHY[role as WorkspaceRole] >= ROLE_HIERARCHY[minRole];
+}
 
 export function hasPermission(
   role: WorkspaceRole | string | undefined | null,

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth-session";
 import {
   createDocumentSchema,
+  deleteDocumentSchema,
   updateDocumentSchema,
 } from "@/lib/validations/document";
 import { requireWorkspacePermission } from "@/services/authz.service";
@@ -13,6 +14,7 @@ import {
   updateDocument,
 } from "@/services/document.service";
 import { MESSAGES } from "@/constants/messages";
+import { toActionError } from "@/lib/errors";
 
 export async function createDocumentAction(input: {
   workspaceId: string;
@@ -27,7 +29,8 @@ export async function createDocumentAction(input: {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
     };
   }
 
@@ -42,10 +45,7 @@ export async function createDocumentAction(input: {
     revalidatePath("/");
     return { success: true, data: doc };
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }
 
@@ -63,7 +63,8 @@ export async function updateDocumentAction(input: {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
     };
   }
 
@@ -77,10 +78,7 @@ export async function updateDocumentAction(input: {
     revalidatePath("/documents");
     return { success: true, data: doc };
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }
 
@@ -91,15 +89,28 @@ export async function deleteDocumentAction(
   const user = await getCurrentUser();
   if (!user) return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
 
+  const parsed = deleteDocumentSchema.safeParse({
+    workspaceId,
+    id: documentId,
+  });
+  if (!parsed.success) {
+    return {
+      success: false,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+    };
+  }
+
   try {
-    await requireWorkspacePermission(user.id, workspaceId, "content:write");
-    await deleteDocument(workspaceId, documentId);
+    await requireWorkspacePermission(
+      user.id,
+      parsed.data.workspaceId,
+      "content:write",
+    );
+    await deleteDocument(parsed.data.workspaceId, parsed.data.id, user.id);
     revalidatePath("/documents");
     return { success: true };
   } catch (error) {
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
-    };
+    return { success: false, error: toActionError(error) };
   }
 }
