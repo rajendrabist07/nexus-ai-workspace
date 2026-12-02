@@ -18,6 +18,7 @@ import {
   updateDocumentAction,
 } from "@/actions/document";
 import { apiConfig } from "@/config/api";
+import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
 
 interface DocItem {
   id: string;
@@ -301,9 +302,7 @@ export function SmartDocsEditor({
                     Append to document
                   </button>
                 </div>
-                <pre className="font-sans text-xs leading-relaxed whitespace-pre-wrap">
-                  {aiResult}
-                </pre>
+                <MarkdownRenderer content={aiResult} />
               </div>
             )}
           </div>

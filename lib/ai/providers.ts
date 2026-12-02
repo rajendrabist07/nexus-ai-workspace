@@ -15,20 +15,30 @@ function buildFallbackResponse(
   systemPrompt: string,
   citations: AiCitation[],
 ): string {
-  const lower = userPrompt.toLowerCase();
+  const trimmed = userPrompt.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (/^(hi|hello|hey|namaste|yo)\b[!.?]*$/i.test(trimmed)) {
+    const contextNote =
+      citations.length > 0
+        ? ` I have **${citations.length}** workspace reference(s) attached (${citations.map((c) => `\`${c.title}\``).join(", ")}). What would you like me to analyze or draft?`
+        : " Attach any `@doc` or `@task` from the left panel, or ask me to draft a spec, summarize notes, or break down a goal.";
+    return `Hello! I'm **Nexus Copilot**.${contextNote}`;
+  }
+
   const citationSummary =
     citations.length > 0
       ? `\n\n### Grounded Workspace References\n` +
         citations
           .map(
             (c, i) =>
-              `- **[${i + 1}] ${c.title}** (\`${c.type}\`): ${c.excerpt.slice(0, 120)}${c.excerpt.length > 120 ? "..." : ""}`,
+              `- **[${i + 1}] ${c.title}** (\`${c.type}\`): ${c.excerpt.slice(0, 140)}${c.excerpt.length > 140 ? "..." : ""}`,
           )
           .join("\n")
       : "";
 
   if (systemPrompt.includes("Summarize")) {
-    const sentences = userPrompt
+    const sentences = trimmed
       .split(/(?<=[.!?])\s+/)
       .filter(Boolean)
       .slice(0, 4);
@@ -36,52 +46,54 @@ function buildFallbackResponse(
       `### Executive Summary\n\n` +
       (sentences.length > 0
         ? sentences.map((s) => `- ${s}`).join("\n")
-        : `- ${userPrompt.slice(0, 200)}`) +
+        : `- ${trimmed.slice(0, 200)}`) +
       citationSummary
     );
   }
 
   if (systemPrompt.includes("Extract all actionable tasks")) {
-    const lines = userPrompt
+    const lines = trimmed
       .split(/\n+/)
       .map((l) => l.trim())
       .filter((l) => l.length > 4)
       .slice(0, 5);
     const items =
       lines.length > 0
-        ? lines.map((l, i) => `- [ ] **[P${(i % 3) + 1}]** ${l.replace(/^[-*]\s*/, "")}`)
-        : [`- [ ] **[P1]** Review and execute: ${userPrompt.slice(0, 100)}`];
+        ? lines.map(
+            (l, i) => `- [ ] **[P${(i % 3) + 1}]** ${l.replace(/^[-*]\s*/, "")}`,
+          )
+        : [`- [ ] **[P1]** Review and execute: ${trimmed.slice(0, 100)}`];
     return `### Extracted Action Items\n\n${items.join("\n")}${citationSummary}`;
   }
 
   if (systemPrompt.includes("Nepali")) {
     return (
-      `### नेपाली अनुवाद (Nepali Translation)\n\n` +
-      `मूल पाठको सारांश: "${userPrompt.slice(0, 180)}"\n\n` +
-      `यो सामग्री Nexus AI Workspace को Smart Docs मार्फत तयार पारिएको हो। (Add \`OPENAI_API_KEY\` or \`GEMINI_API_KEY\` in \`.env\` for full neural translation.)`
+      `### नेपाली अनुवाद\n\n` +
+      `"${trimmed.slice(0, 200)}"\n\n` +
+      `*(Set \`GEMINI_API_KEY\` in your environment for full neural translation.)*`
     );
   }
 
   if (systemPrompt.includes("Spanish")) {
     return (
       `### Traducción al Español\n\n` +
-      `Resumen estructurado: "${userPrompt.slice(0, 180)}"\n\n` +
-      `(Configure \`OPENAI_API_KEY\` or \`GEMINI_API_KEY\` in \`.env\` for full neural translation.)`
+      `"${trimmed.slice(0, 200)}"\n\n` +
+      `*(Set \`GEMINI_API_KEY\` in your environment for full neural translation.)*`
     );
   }
 
   if (systemPrompt.includes("Rewrite")) {
     return (
-      `### Refined Executive Version\n\n` +
-      `${userPrompt.trim().replace(/\s+/g, " ")}\n\n` +
-      `**Key Clarifications:**\n- Aligned for stakeholder readability\n- Preserved all technical constraints and deliverables`
+      `### Refined Version\n\n` +
+      `${trimmed.replace(/\s+/g, " ")}\n\n` +
+      `- Improved clarity and executive tone\n- Preserved technical requirements`
     );
   }
 
   if (lower.includes("prd") || lower.includes("meeting") || lower.includes("workflow")) {
     return (
       `### Structured Synthesis\n\n` +
-      `1. **Objective:** ${userPrompt.slice(0, 140)}\n` +
+      `1. **Objective:** ${trimmed.slice(0, 140)}\n` +
       `2. **Recommended Next Actions:**\n` +
       `   - Assign owner and target milestone in the Task Board\n` +
       `   - Link architectural decisions to Smart Docs\n` +
@@ -91,11 +103,9 @@ function buildFallbackResponse(
   }
 
   return (
-    `### Nexus Copilot Analysis\n\n` +
-    `Based on your request (**"${userPrompt.slice(0, 120)}${userPrompt.length > 120 ? "..." : ""}"**), here is a structured plan:\n\n` +
-    `- **Context Alignment:** ${citations.length > 0 ? `Grounded against ${citations.length} workspace item(s).` : "Ready to ground — use `@mention` to attach Docs or Tasks."}\n` +
-    `- **Execution Path:** Break deliverables into prioritized tasks with clear owners and time estimates.\n` +
-    `- **Verification:** Validate inputs at API boundaries and track workspace activity logs.` +
+    `Here is a structured breakdown for **${trimmed.slice(0, 100)}${trimmed.length > 100 ? "..." : ""}**:\n\n` +
+    `- **Context:** ${citations.length > 0 ? `Grounded against ${citations.length} workspace item(s).` : "No workspace records attached yet — use `@doc` or `@task` to ground answers."}\n` +
+    `- **Next Steps:** Break deliverables into prioritized tasks with clear owners and estimates.` +
     citationSummary
   );
 }
@@ -104,9 +114,16 @@ export async function generateAiCompletion(
   options: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
   const citations = options.citations ?? [];
+  const history = options.history ?? [];
 
   if (options.model.startsWith("gpt-") && env.OPENAI_API_KEY) {
     try {
+      const messages = [
+        { role: "system", content: options.systemPrompt },
+        ...history.map((m) => ({ role: m.role, content: m.content })),
+        { role: "user", content: options.userPrompt },
+      ];
+
       const response = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
@@ -115,10 +132,7 @@ export async function generateAiCompletion(
         },
         body: JSON.stringify({
           model: options.model,
-          messages: [
-            { role: "system", content: options.systemPrompt },
-            { role: "user", content: options.userPrompt },
-          ],
+          messages,
           temperature: 0.4,
         }),
       });
@@ -140,7 +154,7 @@ export async function generateAiCompletion(
         }
       }
     } catch (error) {
-      logger.warn("OpenAI call failed, falling back to Nexus engine", "lib/ai", {
+      logger.warn("OpenAI call failed, falling back", "lib/ai", {
         error: String(error),
       });
     }
@@ -148,20 +162,36 @@ export async function generateAiCompletion(
 
   const useGemini =
     Boolean(env.GEMINI_API_KEY) &&
-    (options.model.startsWith("gemini-") || options.model === "nexus-reasoner-1");
+    (options.model.startsWith("gemini-") ||
+      options.model === "nexus-reasoner-1");
 
   if (useGemini && env.GEMINI_API_KEY) {
-    const geminiModel = options.model.startsWith("gemini-")
-      ? options.model
-      : "gemini-2.0-flash";
+    const geminiModel =
+      options.model === "gemini-2.5-flash" ||
+      options.model === "nexus-reasoner-1"
+        ? "gemini-2.5-flash"
+        : options.model;
+
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${env.GEMINI_API_KEY}`;
+      const contents = [
+        ...history.map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: m.content }],
+        })),
+        { role: "user", parts: [{ text: options.userPrompt }] },
+      ];
+
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: options.systemPrompt }] },
-          contents: [{ role: "user", parts: [{ text: options.userPrompt }] }],
+          contents,
+          generationConfig: {
+            temperature: 0.6,
+            maxOutputTokens: 2048,
+          },
         }),
       });
 
@@ -170,21 +200,30 @@ export async function generateAiCompletion(
           candidates?: Array<{
             content?: { parts?: Array<{ text?: string }> };
           }>;
+          usageMetadata?: { totalTokenCount?: number };
         };
         const content =
           json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
         if (content) {
           return {
             content,
-            model: options.model,
-            tokens: estimateTokens(content + options.userPrompt),
+            model: geminiModel,
+            tokens:
+              json.usageMetadata?.totalTokenCount ??
+              estimateTokens(content + options.userPrompt),
             citations,
             provider: "gemini",
           };
         }
+      } else {
+        const errBody = await response.text();
+        logger.warn("Gemini API non-OK response", "lib/ai", {
+          status: response.status,
+          body: errBody.slice(0, 300),
+        });
       }
     } catch (error) {
-      logger.warn("Gemini call failed, falling back to Nexus engine", "lib/ai", {
+      logger.warn("Gemini call failed, falling back", "lib/ai", {
         error: String(error),
       });
     }
@@ -206,8 +245,8 @@ export async function generateAiCompletion(
 
 export function createTextStream(
   text: string,
-  chunkSize = 18,
-  delayMs = 15,
+  chunkSize = 24,
+  delayMs = 10,
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   return new ReadableStream<Uint8Array>({

@@ -79,11 +79,32 @@ export async function POST(request: Request) {
       }
     }
 
+    const activeThread = threadId
+      ? await prisma.aiThread.findFirst({
+          where: { id: threadId, workspaceId, userId: user.id },
+          include: {
+            messages: {
+              orderBy: { createdAt: "asc" },
+              take: 12,
+              select: { role: true, content: true },
+            },
+          },
+        })
+      : null;
+
+    const history = (activeThread?.messages ?? [])
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      }));
+
     const systemPrompt = buildCopilotSystemPrompt(citations);
     const completion = await generateAiCompletion({
       model,
       systemPrompt,
       userPrompt: message,
+      history,
       citations,
     });
 
@@ -95,12 +116,6 @@ export async function POST(request: Request) {
       tokens: completion.tokens,
       credits: 1,
     });
-
-    const activeThread = threadId
-      ? await prisma.aiThread.findFirst({
-          where: { id: threadId, workspaceId, userId: user.id },
-        })
-      : null;
 
     const thread =
       activeThread ??

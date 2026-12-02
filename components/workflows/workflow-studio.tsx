@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Loader2, Play, Plus, Workflow } from "lucide-react";
 import { toast } from "sonner";
 import { createWorkflowAction, runWorkflowAction } from "@/actions/workflow";
+import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
 
 interface WorkflowItem {
   id: string;
@@ -215,9 +216,7 @@ export function WorkflowStudio({
                 <p className="mb-2 text-xs font-semibold text-indigo-400">
                   Workflow Output
                 </p>
-                <pre className="font-sans text-xs leading-relaxed whitespace-pre-wrap">
-                  {output}
-                </pre>
+                <MarkdownRenderer content={output} />
               </div>
             )}
           </div>

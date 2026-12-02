@@ -5,10 +5,16 @@ export interface AiCitation {
   excerpt: string;
 }
 
+export interface AiChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface AiCompletionOptions {
   model: string;
   systemPrompt: string;
   userPrompt: string;
+  history?: AiChatTurn[];
   citations?: AiCitation[];
 }
 
