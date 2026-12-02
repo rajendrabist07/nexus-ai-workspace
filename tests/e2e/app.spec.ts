@@ -21,7 +21,7 @@ test.describe("Nexus AI Workspace E2E", () => {
     expect(og.headers()["content-type"]).toContain("image/png");
 
     await page.goto("/");
-    await expect(page.getByText("Nexus AI")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   });
 
   test("register -> auto-seeded workspace -> doc autosave -> orchestrate tasks -> copilot @doc citation", async ({
@@ -33,8 +33,8 @@ test.describe("Nexus AI Workspace E2E", () => {
     await page.goto("/register");
     await page.getByLabel(/name/i).fill("E2E Tester");
     await page.getByLabel(/email/i).fill(email);
-    await page.getByLabel(/password/i).fill("SecurePass123!");
-    await page.getByRole("button", { name: /create|sign up|register/i }).click();
+    await page.getByRole("textbox", { name: "Password" }).fill("SecurePass123!");
+    await page.getByRole("button", { name: /^continue$/i }).click();
 
     await page.waitForURL(/\/(workspace|documents|tasks|copilot|$)/, {
       timeout: 20_000,
