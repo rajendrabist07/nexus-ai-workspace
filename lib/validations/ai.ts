@@ -13,10 +13,10 @@ export const aiChatRequestSchema = z.object({
     .array(
       z.object({
         type: z.enum(["doc", "task"]),
-        id: z.string(),
-        title: z.string(),
+        id: z.string().min(1),
       }),
     )
+    .max(10)
     .optional()
     .default([]),
 });
@@ -26,10 +26,12 @@ export const aiAssistActionSchema = z.object({
   action: z.enum([
     "rewrite",
     "summarize",
+    "translate",
     "translate_ne",
     "translate_es",
     "extract_tasks",
   ]),
+  targetLanguage: z.string().trim().min(2).max(40).optional(),
   text: z.string().trim().min(1, "Select or provide text").max(20_000),
   model: z.string().default("nexus-reasoner-1"),
 });

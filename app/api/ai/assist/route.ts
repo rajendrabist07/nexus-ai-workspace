@@ -50,7 +50,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { workspaceId, action, text, model } = parsed.data;
+    const { workspaceId, action, targetLanguage, text, model } = parsed.data;
     const wsRate = checkRateLimit(
       `ai:ws:${workspaceId}`,
       apiConfig.rateLimit.aiRequestsPerMinute * 2,
@@ -75,7 +75,11 @@ export async function POST(request: Request) {
     });
 
     try {
-      const { system, user: prompt } = buildDocAssistPrompt(action, text);
+      const { system, user: prompt } = buildDocAssistPrompt(
+        action,
+        text,
+        targetLanguage,
+      );
       const result = await generateAiCompletion({
         model,
         systemPrompt: system,
@@ -94,6 +98,7 @@ export async function POST(request: Request) {
           content: result.content,
           tokens: result.tokens,
           provider: result.provider,
+          engineLabel: result.engineLabel,
         },
       });
     } catch (aiError) {

@@ -44,7 +44,28 @@ export const deleteTaskSchema = z.object({
   workspaceId: z.string().min(1),
 });
 
+export const commitOrchestratedTasksSchema = z.object({
+  workspaceId: z.string().min(1),
+  projectId: z.string().optional().nullable(),
+  goal: z.string().trim().min(1).max(1000),
+  tasks: z
+    .array(
+      z.object({
+        title: z.string().trim().min(2).max(160),
+        description: z.string().trim().min(1).max(2000),
+        priority: taskPriorityEnum,
+        effortHours: z.number().min(0.25).max(200),
+        order: z.number().int().min(1).max(20),
+      }),
+    )
+    .min(1)
+    .max(12),
+});
+
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
 export type DeleteTaskInput = z.infer<typeof deleteTaskSchema>;
 export type BreakdownGoalInput = z.infer<typeof breakdownGoalSchema>;
+export type CommitOrchestratedTasksInput = z.infer<
+  typeof commitOrchestratedTasksSchema
+>;

@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth-session";
 import {
   createWorkflowSchema,
   runWorkflowSchema,
+  type WorkflowStep,
 } from "@/lib/validations/workflow";
 import { requireWorkspacePermission } from "@/services/authz.service";
 import { createWorkflow, executeWorkflow } from "@/services/workflow.service";
@@ -18,7 +19,7 @@ export async function createWorkflowAction(input: {
   name: string;
   description: string;
   promptTemplate: string;
-  steps: string[];
+  steps: WorkflowStep[];
   isShared?: boolean;
 }) {
   const user = await getCurrentUser();

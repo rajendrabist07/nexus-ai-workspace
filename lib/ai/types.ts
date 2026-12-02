@@ -1,8 +1,11 @@
+export type AiProviderName = "openai" | "gemini" | "deterministic";
+
 export interface AiCitation {
   type: "doc" | "task";
   id: string;
   title: string;
   excerpt: string;
+  snippetRange?: string;
 }
 
 export interface AiChatTurn {
@@ -16,6 +19,9 @@ export interface AiCompletionOptions {
   userPrompt: string;
   history?: AiChatTurn[];
   citations?: AiCitation[];
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  jsonMode?: boolean;
 }
 
 export interface AiCompletionResult {
@@ -23,7 +29,21 @@ export interface AiCompletionResult {
   model: string;
   tokens: number;
   citations: AiCitation[];
-  provider: "openai" | "gemini" | "nexus-fallback";
+  provider: AiProviderName;
+  engineLabel: string;
+}
+
+export interface AiStreamChunk {
+  type: "token" | "done" | "error";
+  text?: string;
+  tokens?: number;
+  message?: string;
+}
+
+export interface AiProvider {
+  readonly name: AiProviderName;
+  complete(options: AiCompletionOptions): Promise<AiCompletionResult>;
+  stream(options: AiCompletionOptions): AsyncGenerator<AiStreamChunk, void, unknown>;
 }
 
 export interface GeneratedSubtask {
@@ -31,5 +51,6 @@ export interface GeneratedSubtask {
   description: string;
   priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   estimatedHours: number;
+  order: number;
   tags: string;
 }

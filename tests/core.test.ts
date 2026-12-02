@@ -96,7 +96,8 @@ describe("AI Engine & Task Orchestration", () => {
         },
       ],
     });
-    expect(res.provider).toBe("nexus-fallback");
+    expect(res.provider).toBe("deterministic");
+    expect(res.engineLabel).toBe("Deterministic demo engine");
     expect(res.tokens).toBeGreaterThan(0);
     expect(res.content).toContain("Q4 Spec");
   });

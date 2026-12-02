@@ -8,10 +8,20 @@ import {
 import { requireWorkspaceRole } from "@/services/authz.service";
 import { AppError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import type {
-  CreateWorkflowInput,
-  RunWorkflowInput,
+import {
+  parseWorkflowSteps,
+  type CreateWorkflowInput,
+  type RunWorkflowInput,
 } from "@/lib/validations/workflow";
+
+export interface WorkflowStepOutput {
+  stepIndex: number;
+  title: string;
+  status: "COMPLETED" | "FAILED";
+  output: string;
+  tokens: number;
+  engineLabel: string;
+}
 
 export async function getWorkflowsByWorkspace(
   workspaceId: string,
@@ -33,6 +43,10 @@ export async function getWorkflowsByWorkspace(
       orderBy: { createdAt: "desc" },
       include: {
         createdBy: { select: { name: true, email: true } },
+        runs: {
+          orderBy: { createdAt: "desc" },
+          take: 8,
+        },
       },
     });
   } catch (error) {
@@ -59,6 +73,13 @@ export async function createWorkflow(
       stepsJson: JSON.stringify(input.steps),
       isShared: input.isShared,
     },
+    include: {
+      createdBy: { select: { name: true, email: true } },
+      runs: {
+        orderBy: { createdAt: "desc" },
+        take: 8,
+      },
+    },
   });
 }
 
@@ -76,11 +97,9 @@ export async function executeWorkflow(userId: string, input: RunWorkflowInput) {
     throw new AppError("NOT_FOUND", 404, "Workflow not found");
   }
 
-  const compiledPrompt = workflow.promptTemplate.includes("{{input}}")
-    ? workflow.promptTemplate.replace(/\{\{input\}\}/g, input.input)
-    : `${workflow.promptTemplate}\n\nInput:\n${input.input}`;
+  const steps = parseWorkflowSteps(workflow.stepsJson, workflow.promptTemplate);
+  const cost = Math.max(1, Math.min(steps.length, 5));
 
-  const cost = 2;
   const reservation = await reserveCredits({
     workspaceId: input.workspaceId,
     userId,
@@ -89,17 +108,62 @@ export async function executeWorkflow(userId: string, input: RunWorkflowInput) {
     credits: cost,
   });
 
+  const run = await prisma.workflowRun.create({
+    data: {
+      workflowId: workflow.id,
+      workspaceId: input.workspaceId,
+      userId,
+      status: "RUNNING",
+      input: input.input,
+      outputsJson: "[]",
+      creditsUsed: cost,
+    },
+  });
+
+  const outputs: WorkflowStepOutput[] = [];
+  let currentContext = input.input;
+  let totalTokens = 0;
+  let lastEngineLabel = "Deterministic demo engine";
+
   try {
-    const result = await generateAiCompletion({
-      model: "nexus-reasoner-1",
-      systemPrompt: `Execute workflow "${workflow.name}".`,
-      userPrompt: compiledPrompt,
-    });
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i];
+      const stepPrompt = step.instruction.includes("{{input}}")
+        ? step.instruction.replace(/\{\{input\}\}/g, currentContext)
+        : `${step.instruction}\n\nContext from previous step:\n${currentContext}`;
+
+      const result = await generateAiCompletion({
+        model: "nexus-reasoner-1",
+        systemPrompt: `You are executing step ${i + 1} ("${step.title}") of workflow "${workflow.name}".`,
+        userPrompt: stepPrompt,
+      });
+
+      totalTokens += result.tokens;
+      lastEngineLabel = result.engineLabel;
+      currentContext = result.content;
+
+      outputs.push({
+        stepIndex: i,
+        title: step.title,
+        status: "COMPLETED",
+        output: result.content,
+        tokens: result.tokens,
+        engineLabel: result.engineLabel,
+      });
+    }
 
     await finalizeCredits({
       usageLogId: reservation.id,
-      model: result.model,
-      tokens: result.tokens,
+      model: lastEngineLabel,
+      tokens: totalTokens,
+    });
+
+    await prisma.workflowRun.updateMany({
+      where: { id: run.id, workspaceId: input.workspaceId },
+      data: {
+        status: "COMPLETED",
+        outputsJson: JSON.stringify(outputs),
+      },
     });
 
     await prisma.aiWorkflow.updateMany({
@@ -107,12 +171,28 @@ export async function executeWorkflow(userId: string, input: RunWorkflowInput) {
       data: { runCount: { increment: 1 } },
     });
 
-    return result;
+    return {
+      runId: run.id,
+      content: currentContext,
+      outputs,
+      tokens: totalTokens,
+      engineLabel: lastEngineLabel,
+    };
   } catch (err) {
+    const message = err instanceof Error ? err.message : "Workflow step failed";
     await refundCredits({
       workspaceId: input.workspaceId,
       usageLogId: reservation.id,
       credits: cost,
+    });
+    await prisma.workflowRun.updateMany({
+      where: { id: run.id, workspaceId: input.workspaceId },
+      data: {
+        status: "FAILED",
+        outputsJson: JSON.stringify(outputs),
+        creditsUsed: 0,
+        errorMessage: message,
+      },
     });
     throw err;
   }

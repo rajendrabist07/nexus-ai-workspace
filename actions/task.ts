@@ -4,17 +4,21 @@ import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth-session";
 import {
   breakdownGoalSchema,
+  commitOrchestratedTasksSchema,
   createTaskSchema,
   deleteTaskSchema,
   updateTaskSchema,
+  type CommitOrchestratedTasksInput,
   type CreateTaskInput,
   type UpdateTaskInput,
 } from "@/lib/validations/task";
 import { requireWorkspacePermission } from "@/services/authz.service";
 import {
+  commitOrchestratedTasks,
   createTask,
   deleteTask,
   orchestrateGoalIntoTasks,
+  previewGoalBreakdown,
   updateTask,
 } from "@/services/task.service";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -100,6 +104,80 @@ export async function deleteTaskAction(workspaceId: string, taskId: string) {
     await deleteTask(parsed.data.workspaceId, parsed.data.id, user.id);
     revalidatePath("/tasks");
     return { success: true };
+  } catch (error) {
+    return { success: false, error: toActionError(error) };
+  }
+}
+
+export async function previewGoalBreakdownAction(input: {
+  workspaceId: string;
+  goal: string;
+  projectId?: string | null;
+}) {
+  const user = await getCurrentUser();
+  if (!user) return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
+
+  const parsed = breakdownGoalSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+    };
+  }
+
+  const userRate = checkRateLimit(
+    `ai:tasks:${user.id}`,
+    apiConfig.rateLimit.aiRequestsPerMinute,
+    60_000,
+  );
+  const wsRate = checkRateLimit(
+    `ai:ws:${parsed.data.workspaceId}`,
+    apiConfig.rateLimit.aiRequestsPerMinute * 2,
+    60_000,
+  );
+  if (!userRate.allowed || !wsRate.allowed) {
+    return { success: false, error: MESSAGES.AI.RATE_LIMITED };
+  }
+
+  try {
+    await requireWorkspacePermission(
+      user.id,
+      parsed.data.workspaceId,
+      "ai:execute",
+    );
+    const preview = await previewGoalBreakdown(user.id, parsed.data);
+    return { success: true, data: preview };
+  } catch (error) {
+    return { success: false, error: toActionError(error) };
+  }
+}
+
+export async function commitOrchestratedTasksAction(
+  input: CommitOrchestratedTasksInput,
+) {
+  const user = await getCurrentUser();
+  if (!user) return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
+
+  const parsed = commitOrchestratedTasksSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error:
+        parsed.error.issues[0]?.message ?? MESSAGES.GENERIC.VALIDATION_FAILED,
+    };
+  }
+
+  try {
+    await requireWorkspacePermission(
+      user.id,
+      parsed.data.workspaceId,
+      "content:write",
+    );
+    const tasks = await commitOrchestratedTasks(user.id, parsed.data);
+    revalidatePath("/tasks");
+    revalidatePath("/");
+    return { success: true, data: tasks };
   } catch (error) {
     return { success: false, error: toActionError(error) };
   }

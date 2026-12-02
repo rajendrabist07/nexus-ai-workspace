@@ -4,13 +4,41 @@ import type {
   AiCitation,
   AiCompletionOptions,
   AiCompletionResult,
+  AiProvider,
+  AiProviderName,
+  AiStreamChunk,
 } from "./types";
 
 function estimateTokens(text: string): number {
   return Math.max(12, Math.ceil(text.length / 4));
 }
 
-function buildFallbackResponse(
+export function getEngineLabel(
+  provider: AiProviderName,
+  model?: string,
+): string {
+  if (provider === "gemini") {
+    return model && model !== "nexus-reasoner-1" ? model : "Gemini 2.5 Flash";
+  }
+  if (provider === "openai") {
+    return model || "GPT-4o Mini";
+  }
+  return "Deterministic demo engine";
+}
+
+function combineSignals(
+  signal?: AbortSignal,
+  timeoutMs = 30_000,
+): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeoutSignal;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([signal, timeoutSignal]);
+  }
+  return signal;
+}
+
+function buildDeterministicResponse(
   userPrompt: string,
   systemPrompt: string,
   citations: AiCitation[],
@@ -23,7 +51,7 @@ function buildFallbackResponse(
       citations.length > 0
         ? ` I have **${citations.length}** workspace reference(s) attached (${citations.map((c) => `\`${c.title}\``).join(", ")}). What would you like me to analyze or draft?`
         : " Attach any `@doc` or `@task` from the left panel, or ask me to draft a spec, summarize notes, or break down a goal.";
-    return `Hello! I'm **Nexus Copilot**.${contextNote}`;
+    return `Hello! I'm **Nexus Copilot** *(Deterministic demo engine)*.${contextNote}`;
   }
 
   const citationSummary =
@@ -66,19 +94,11 @@ function buildFallbackResponse(
     return `### Extracted Action Items\n\n${items.join("\n")}${citationSummary}`;
   }
 
-  if (systemPrompt.includes("Nepali")) {
+  if (systemPrompt.includes("Translate the text")) {
     return (
-      `### नेपाली अनुवाद\n\n` +
+      `### Translation Preview (Demo Engine)\n\n` +
       `"${trimmed.slice(0, 200)}"\n\n` +
-      `*(Set \`GEMINI_API_KEY\` in your environment for full neural translation.)*`
-    );
-  }
-
-  if (systemPrompt.includes("Spanish")) {
-    return (
-      `### Traducción al Español\n\n` +
-      `"${trimmed.slice(0, 200)}"\n\n` +
-      `*(Set \`GEMINI_API_KEY\` in your environment for full neural translation.)*`
+      `*(Configure \`GEMINI_API_KEY\` or \`OPENAI_API_KEY\` for live neural translation.)*`
     );
   }
 
@@ -90,7 +110,11 @@ function buildFallbackResponse(
     );
   }
 
-  if (lower.includes("prd") || lower.includes("meeting") || lower.includes("workflow")) {
+  if (
+    lower.includes("prd") ||
+    lower.includes("meeting") ||
+    lower.includes("workflow")
+  ) {
     return (
       `### Structured Synthesis\n\n` +
       `1. **Objective:** ${trimmed.slice(0, 140)}\n` +
@@ -104,143 +128,376 @@ function buildFallbackResponse(
 
   return (
     `Here is a structured breakdown for **${trimmed.slice(0, 100)}${trimmed.length > 100 ? "..." : ""}**:\n\n` +
-    `- **Context:** ${citations.length > 0 ? `Grounded against ${citations.length} workspace item(s).` : "No workspace records attached yet — use `@doc` or `@task` to ground answers."}\n` +
+    `- **Context:** ${citations.length > 0 ? `Grounded against ${citations.length} workspace item(s).` : "No workspace records attached."}\n` +
     `- **Next Steps:** Break deliverables into prioritized tasks with clear owners and estimates.` +
     citationSummary
   );
 }
 
+const deterministicProvider: AiProvider = {
+  name: "deterministic",
+  async complete(options) {
+    const citations = options.citations ?? [];
+    const content = buildDeterministicResponse(
+      options.userPrompt,
+      options.systemPrompt,
+      citations,
+    );
+    return {
+      content,
+      model: options.model,
+      tokens: estimateTokens(content + options.userPrompt),
+      citations,
+      provider: "deterministic",
+      engineLabel: getEngineLabel("deterministic", options.model),
+    };
+  },
+  async *stream(options) {
+    const res = await deterministicProvider.complete(options);
+    const chunkSize = 24;
+    for (let i = 0; i < res.content.length; i += chunkSize) {
+      if (options.signal?.aborted) {
+        yield { type: "error", message: "Generation aborted" };
+        return;
+      }
+      yield { type: "token", text: res.content.slice(i, i + chunkSize) };
+      await new Promise((r) => setTimeout(r, 8));
+    }
+    yield { type: "done", tokens: res.tokens };
+  },
+};
+
+const openaiProvider: AiProvider = {
+  name: "openai",
+  async complete(options) {
+    const citations = options.citations ?? [];
+    const signal = combineSignals(options.signal, options.timeoutMs);
+    const messages = [
+      { role: "system", content: options.systemPrompt },
+      ...(options.history ?? []).map((m) => ({
+        role: m.role,
+        content: m.content,
+      })),
+      { role: "user", content: options.userPrompt },
+    ];
+
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: options.model,
+        messages,
+        temperature: 0.4,
+        ...(options.jsonMode ? { response_format: { type: "json_object" } } : {}),
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`OpenAI API error: ${response.status}`);
+    }
+
+    const json = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: { total_tokens?: number };
+    };
+    const content = json.choices?.[0]?.message?.content?.trim();
+    if (!content) {
+      throw new Error("OpenAI returned empty content");
+    }
+
+    return {
+      content,
+      model: options.model,
+      tokens: json.usage?.total_tokens ?? estimateTokens(content),
+      citations,
+      provider: "openai",
+      engineLabel: getEngineLabel("openai", options.model),
+    };
+  },
+  async *stream(options) {
+    const signal = combineSignals(options.signal, options.timeoutMs);
+    const messages = [
+      { role: "system", content: options.systemPrompt },
+      ...(options.history ?? []).map((m) => ({
+        role: m.role,
+        content: m.content,
+      })),
+      { role: "user", content: options.userPrompt },
+    ];
+
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: options.model,
+        messages,
+        temperature: 0.4,
+        stream: true,
+      }),
+    });
+
+    if (!response.ok || !response.body) {
+      throw new Error(`OpenAI stream error: ${response.status}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let totalText = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") {
+          yield {
+            type: "done",
+            tokens: estimateTokens(totalText + options.userPrompt),
+          };
+          return;
+        }
+        try {
+          const parsed = JSON.parse(payload) as {
+            choices?: Array<{ delta?: { content?: string } }>;
+          };
+          const delta = parsed.choices?.[0]?.delta?.content;
+          if (delta) {
+            totalText += delta;
+            yield { type: "token", text: delta };
+          }
+        } catch {
+          // ignore partial SSE chunks
+        }
+      }
+    }
+
+    yield {
+      type: "done",
+      tokens: estimateTokens(totalText + options.userPrompt),
+    };
+  },
+};
+
+function resolveGeminiModel(model: string): string {
+  return model === "gemini-2.5-flash" || model === "nexus-reasoner-1"
+    ? "gemini-2.5-flash"
+    : model;
+}
+
+const geminiProvider: AiProvider = {
+  name: "gemini",
+  async complete(options) {
+    const citations = options.citations ?? [];
+    const geminiModel = resolveGeminiModel(options.model);
+    const signal = combineSignals(options.signal, options.timeoutMs);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${env.GEMINI_API_KEY}`;
+
+    const contents = [
+      ...(options.history ?? []).map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }],
+      })),
+      { role: "user", parts: [{ text: options.userPrompt }] },
+    ];
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: options.systemPrompt }] },
+        contents,
+        generationConfig: {
+          temperature: 0.5,
+          maxOutputTokens: 2048,
+          ...(options.jsonMode ? { responseMimeType: "application/json" } : {}),
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Gemini API error: ${response.status}`);
+    }
+
+    const json = (await response.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+      usageMetadata?: { totalTokenCount?: number };
+    };
+    const content = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    if (!content) {
+      throw new Error("Gemini returned empty content");
+    }
+
+    return {
+      content,
+      model: geminiModel,
+      tokens:
+        json.usageMetadata?.totalTokenCount ??
+        estimateTokens(content + options.userPrompt),
+      citations,
+      provider: "gemini",
+      engineLabel: getEngineLabel("gemini", geminiModel),
+    };
+  },
+  async *stream(options) {
+    const geminiModel = resolveGeminiModel(options.model);
+    const signal = combineSignals(options.signal, options.timeoutMs);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:streamGenerateContent?alt=sse&key=${env.GEMINI_API_KEY}`;
+
+    const contents = [
+      ...(options.history ?? []).map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }],
+      })),
+      { role: "user", parts: [{ text: options.userPrompt }] },
+    ];
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: options.systemPrompt }] },
+        contents,
+        generationConfig: {
+          temperature: 0.6,
+          maxOutputTokens: 2048,
+        },
+      }),
+    });
+
+    if (!response.ok || !response.body) {
+      throw new Error(`Gemini stream error: ${response.status}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let totalText = "";
+    let reportedTokens = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        try {
+          const parsed = JSON.parse(payload) as {
+            candidates?: Array<{
+              content?: { parts?: Array<{ text?: string }> };
+            }>;
+            usageMetadata?: { totalTokenCount?: number };
+          };
+          const text = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) {
+            totalText += text;
+            yield { type: "token", text };
+          }
+          if (parsed.usageMetadata?.totalTokenCount) {
+            reportedTokens = parsed.usageMetadata.totalTokenCount;
+          }
+        } catch {
+          // ignore partial SSE chunks
+        }
+      }
+    }
+
+    yield {
+      type: "done",
+      tokens: reportedTokens || estimateTokens(totalText + options.userPrompt),
+    };
+  },
+};
+
+export function resolveAiProvider(model: string): AiProvider {
+  if (model.startsWith("gpt-") && env.OPENAI_API_KEY) {
+    return openaiProvider;
+  }
+  if (
+    env.GEMINI_API_KEY &&
+    (model.startsWith("gemini-") || model === "nexus-reasoner-1")
+  ) {
+    return geminiProvider;
+  }
+  return deterministicProvider;
+}
+
 export async function generateAiCompletion(
   options: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
-  const citations = options.citations ?? [];
-  const history = options.history ?? [];
-
-  if (options.model.startsWith("gpt-") && env.OPENAI_API_KEY) {
-    try {
-      const messages = [
-        { role: "system", content: options.systemPrompt },
-        ...history.map((m) => ({ role: m.role, content: m.content })),
-        { role: "user", content: options.userPrompt },
-      ];
-
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${env.OPENAI_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model: options.model,
-          messages,
-          temperature: 0.4,
-        }),
-      });
-
-      if (response.ok) {
-        const json = (await response.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-          usage?: { total_tokens?: number };
-        };
-        const content = json.choices?.[0]?.message?.content?.trim();
-        if (content) {
-          return {
-            content,
-            model: options.model,
-            tokens: json.usage?.total_tokens ?? estimateTokens(content),
-            citations,
-            provider: "openai",
-          };
-        }
-      }
-    } catch (error) {
-      logger.warn("OpenAI call failed, falling back", "lib/ai", {
-        error: String(error),
-      });
-    }
+  const provider = resolveAiProvider(options.model);
+  if (provider.name === "deterministic") {
+    return deterministicProvider.complete(options);
   }
 
-  const useGemini =
-    Boolean(env.GEMINI_API_KEY) &&
-    (options.model.startsWith("gemini-") ||
-      options.model === "nexus-reasoner-1");
+  try {
+    return await provider.complete(options);
+  } catch (error) {
+    logger.warn(`${provider.name} call failed, falling back`, "lib/ai", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return deterministicProvider.complete(options);
+  }
+}
 
-  if (useGemini && env.GEMINI_API_KEY) {
-    const geminiModel =
-      options.model === "gemini-2.5-flash" ||
-      options.model === "nexus-reasoner-1"
-        ? "gemini-2.5-flash"
-        : options.model;
-
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${env.GEMINI_API_KEY}`;
-      const contents = [
-        ...history.map((m) => ({
-          role: m.role === "assistant" ? "model" : "user",
-          parts: [{ text: m.content }],
-        })),
-        { role: "user", parts: [{ text: options.userPrompt }] },
-      ];
-
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: options.systemPrompt }] },
-          contents,
-          generationConfig: {
-            temperature: 0.6,
-            maxOutputTokens: 2048,
-          },
-        }),
-      });
-
-      if (response.ok) {
-        const json = (await response.json()) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string }> };
-          }>;
-          usageMetadata?: { totalTokenCount?: number };
-        };
-        const content =
-          json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (content) {
-          return {
-            content,
-            model: geminiModel,
-            tokens:
-              json.usageMetadata?.totalTokenCount ??
-              estimateTokens(content + options.userPrompt),
-            citations,
-            provider: "gemini",
-          };
-        }
-      } else {
-        const errBody = await response.text();
-        logger.warn("Gemini API non-OK response", "lib/ai", {
-          status: response.status,
-          body: errBody.slice(0, 300),
-        });
-      }
-    } catch (error) {
-      logger.warn("Gemini call failed, falling back", "lib/ai", {
-        error: String(error),
-      });
+export async function* streamAiCompletion(
+  options: AiCompletionOptions,
+): AsyncGenerator<
+  AiStreamChunk & { provider?: AiProviderName; engineLabel?: string },
+  void,
+  unknown
+> {
+  const provider = resolveAiProvider(options.model);
+  try {
+    for await (const chunk of provider.stream(options)) {
+      yield {
+        ...chunk,
+        provider: provider.name,
+        engineLabel: getEngineLabel(provider.name, options.model),
+      };
+    }
+  } catch (error) {
+    if (options.signal?.aborted) {
+      yield {
+        type: "error",
+        message: "Request aborted",
+        provider: provider.name,
+        engineLabel: getEngineLabel(provider.name, options.model),
+      };
+      return;
+    }
+    logger.warn(`${provider.name} stream failed, falling back`, "lib/ai", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    for await (const chunk of deterministicProvider.stream(options)) {
+      yield {
+        ...chunk,
+        provider: "deterministic",
+        engineLabel: getEngineLabel("deterministic", options.model),
+      };
     }
   }
-
-  const content = buildFallbackResponse(
-    options.userPrompt,
-    options.systemPrompt,
-    citations,
-  );
-  return {
-    content,
-    model: options.model,
-    tokens: estimateTokens(content + options.userPrompt),
-    citations,
-    provider: "nexus-fallback",
-  };
 }
 
 export function createTextStream(

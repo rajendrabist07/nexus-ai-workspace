@@ -8,8 +8,15 @@ import {
   refundCredits,
   reserveCredits,
 } from "@/services/billing.service";
-import { buildCopilotSystemPrompt } from "@/lib/ai/prompts";
-import { createTextStream, generateAiCompletion } from "@/lib/ai/providers";
+import {
+  buildCopilotSystemPrompt,
+  truncateHistoryByTokenBudget,
+} from "@/lib/ai/prompts";
+import {
+  getEngineLabel,
+  resolveAiProvider,
+  streamAiCompletion,
+} from "@/lib/ai/providers";
 import type { AiCitation } from "@/lib/ai/types";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { apiConfig } from "@/config/api";
@@ -71,14 +78,16 @@ export async function POST(request: Request) {
     for (const mention of mentions) {
       if (mention.type === "doc") {
         const doc = await prisma.document.findFirst({
-          where: { id: mention.id, workspaceId },
+          where: { id: mention.id, workspaceId, deletedAt: null },
         });
         if (doc) {
+          const sliceEnd = Math.min(400, doc.content.length);
           citations.push({
             type: "doc",
             id: doc.id,
             title: doc.title,
-            excerpt: doc.content.slice(0, 400),
+            excerpt: doc.content.slice(0, sliceEnd),
+            snippetRange: `chars 0-${sliceEnd}`,
           });
         }
       } else if (mention.type === "task") {
@@ -86,11 +95,14 @@ export async function POST(request: Request) {
           where: { id: mention.id, workspaceId },
         });
         if (task) {
+          const desc = task.description ?? "";
+          const excerpt = `${task.status} • ${task.priority} • ${desc.slice(0, 300)}`;
           citations.push({
             type: "task",
             id: task.id,
             title: task.title,
-            excerpt: `${task.status} • ${task.priority} • ${task.description ?? ""}`,
+            excerpt,
+            snippetRange: `status:${task.status}`,
           });
         }
       }
@@ -102,19 +114,20 @@ export async function POST(request: Request) {
           include: {
             messages: {
               orderBy: { createdAt: "asc" },
-              take: 12,
+              take: 30,
               select: { role: true, content: true },
             },
           },
         })
       : null;
 
-    const history = (activeThread?.messages ?? [])
+    const rawHistory = (activeThread?.messages ?? [])
       .filter((m) => m.role === "user" || m.role === "assistant")
       .map((m) => ({
         role: m.role as "user" | "assistant",
         content: m.content,
       }));
+    const history = truncateHistoryByTokenBudget(rawHistory, 3000);
 
     const cost = 1;
     const reservation = await reserveCredits({
@@ -125,30 +138,8 @@ export async function POST(request: Request) {
       credits: cost,
     });
 
-    let completion;
-    try {
-      const systemPrompt = buildCopilotSystemPrompt(citations);
-      completion = await generateAiCompletion({
-        model,
-        systemPrompt,
-        userPrompt: message,
-        history,
-        citations,
-      });
-
-      await finalizeCredits({
-        usageLogId: reservation.id,
-        model: completion.model,
-        tokens: completion.tokens,
-      });
-    } catch (aiError) {
-      await refundCredits({
-        workspaceId,
-        usageLogId: reservation.id,
-        credits: cost,
-      });
-      throw aiError;
-    }
+    const provider = resolveAiProvider(model);
+    const initialEngineLabel = getEngineLabel(provider.name, model);
 
     const thread =
       activeThread ??
@@ -157,37 +148,123 @@ export async function POST(request: Request) {
           workspaceId,
           userId: user.id,
           title: message.slice(0, 60),
-          model: completion.model,
+          model,
         },
       }));
 
-    await prisma.aiMessage.createMany({
-      data: [
-        {
+    const systemPrompt = buildCopilotSystemPrompt(citations);
+    const encoder = new TextEncoder();
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const sendEvent = (event: Record<string, unknown>) => {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        };
+
+        sendEvent({
+          type: "meta",
           threadId: thread.id,
-          role: "user",
-          content: message,
-          model: completion.model,
-          tokenCount: Math.ceil(message.length / 4),
-        },
-        {
-          threadId: thread.id,
-          role: "assistant",
-          content: completion.content,
-          model: completion.model,
-          tokenCount: completion.tokens,
-          citationsJson: JSON.stringify(citations),
-        },
-      ],
+          provider: provider.name,
+          engineLabel: initialEngineLabel,
+          citations,
+        });
+
+        let fullText = "";
+        let finalTokens = 0;
+        let finalProvider = provider.name;
+        let finalEngineLabel = initialEngineLabel;
+
+        try {
+          for await (const chunk of streamAiCompletion({
+            model,
+            systemPrompt,
+            userPrompt: message,
+            history,
+            citations,
+            signal: request.signal,
+            timeoutMs: 30_000,
+          })) {
+            if (chunk.provider) finalProvider = chunk.provider;
+            if (chunk.engineLabel) finalEngineLabel = chunk.engineLabel;
+
+            if (chunk.type === "token" && chunk.text) {
+              fullText += chunk.text;
+              sendEvent({ type: "token", text: chunk.text });
+            } else if (chunk.type === "error") {
+              sendEvent({
+                type: "error",
+                message: chunk.message ?? "Stream interrupted",
+              });
+              if (!fullText) {
+                await refundCredits({
+                  workspaceId,
+                  usageLogId: reservation.id,
+                  credits: cost,
+                });
+              }
+              controller.close();
+              return;
+            } else if (chunk.type === "done") {
+              finalTokens = chunk.tokens ?? Math.ceil(fullText.length / 4);
+            }
+          }
+
+          await finalizeCredits({
+            usageLogId: reservation.id,
+            model: finalEngineLabel,
+            tokens: finalTokens,
+          });
+
+          await prisma.aiMessage.createMany({
+            data: [
+              {
+                threadId: thread.id,
+                role: "user",
+                content: message,
+                model: finalEngineLabel,
+                tokenCount: Math.ceil(message.length / 4),
+                citationsJson: JSON.stringify(citations),
+              },
+              {
+                threadId: thread.id,
+                role: "assistant",
+                content: fullText,
+                model: finalEngineLabel,
+                tokenCount: finalTokens,
+                citationsJson: JSON.stringify(citations),
+              },
+            ],
+          });
+
+          sendEvent({
+            type: "done",
+            tokens: finalTokens,
+            provider: finalProvider,
+            engineLabel: finalEngineLabel,
+          });
+          controller.close();
+        } catch (err) {
+          await refundCredits({
+            workspaceId,
+            usageLogId: reservation.id,
+            credits: cost,
+          });
+          sendEvent({
+            type: "error",
+            message: err instanceof Error ? err.message : "Streaming error",
+          });
+          controller.close();
+        }
+      },
     });
 
-    const stream = createTextStream(completion.content);
     return new Response(stream, {
       headers: {
-        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
         "X-Thread-Id": thread.id,
-        "X-Ai-Provider": completion.provider,
-        "X-Ai-Tokens": String(completion.tokens),
+        "X-Ai-Provider": provider.name,
+        "X-Ai-Engine": initialEngineLabel,
       },
     });
   } catch (error) {

@@ -26,7 +26,7 @@ export default async function WorkflowsPage() {
     );
   }
 
-  const workflows = await getWorkflowsByWorkspace(active.id);
+  const workflows = await getWorkflowsByWorkspace(active.id, user.id);
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

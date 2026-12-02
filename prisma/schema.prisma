@@ -124,25 +124,41 @@ model WorkspaceInvite {
 }
 
 model Document {
-  id          String     @id @default(cuid())
+  id          String            @id @default(cuid())
   title       String
-  content     String     @default("")
-  isPublic    Boolean    @default(false)
-  publicSlug  String?    @unique
-  version     Int        @default(1)
+  content     String            @default("")
+  isPublic    Boolean           @default(false)
+  publicSlug  String?           @unique
+  version     Int               @default(1)
+  deletedAt   DateTime?
   parentId    String?
-  parent      Document?  @relation("DocumentTree", fields: [parentId], references: [id], onDelete: SetNull)
-  children    Document[] @relation("DocumentTree")
-  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  parent      Document?         @relation("DocumentTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Document[]        @relation("DocumentTree")
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   workspaceId String
-  author      User       @relation("DocumentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  author      User              @relation("DocumentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   authorId    String
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  versions    DocumentVersion[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
 
   @@index([workspaceId])
   @@index([authorId])
   @@index([parentId])
+  @@index([deletedAt])
+}
+
+model DocumentVersion {
+  id         String   @id @default(cuid())
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  documentId String
+  version    Int
+  title      String
+  content    String
+  authorId   String
+  createdAt  DateTime @default(now())
+
+  @@index([documentId])
 }
 
 model Project {
@@ -215,20 +231,38 @@ model AiMessage {
 }
 
 model AiWorkflow {
-  id             String    @id @default(cuid())
+  id             String        @id @default(cuid())
   name           String
   description    String
   promptTemplate String
-  stepsJson      String    @default("[]")
-  isShared       Boolean   @default(true)
-  runCount       Int       @default(0)
-  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  stepsJson      String        @default("[]")
+  isShared       Boolean       @default(true)
+  runCount       Int           @default(0)
+  workspace      Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   workspaceId    String
-  createdBy      User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdBy      User          @relation(fields: [createdById], references: [id], onDelete: Cascade)
   createdById    String
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  runs           WorkflowRun[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
+  @@index([workspaceId])
+}
+
+model WorkflowRun {
+  id           String     @id @default(cuid())
+  workflow     AiWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  workflowId   String
+  workspaceId  String
+  userId       String
+  status       String     @default("RUNNING")
+  input        String
+  outputsJson  String     @default("[]")
+  creditsUsed  Int        @default(0)
+  errorMessage String?
+  createdAt    DateTime   @default(now())
+
+  @@index([workflowId])
   @@index([workspaceId])
 }
 

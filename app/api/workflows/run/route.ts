@@ -1,0 +1,244 @@
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth-session";
+import { prisma } from "@/lib/prisma/client";
+import {
+  parseWorkflowSteps,
+  runWorkflowSchema,
+} from "@/lib/validations/workflow";
+import { requireWorkspacePermission } from "@/services/authz.service";
+import {
+  finalizeCredits,
+  refundCredits,
+  reserveCredits,
+} from "@/services/billing.service";
+import { generateAiCompletion } from "@/lib/ai/providers";
+import type { WorkflowStepOutput } from "@/services/workflow.service";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { apiConfig } from "@/config/api";
+import { MESSAGES } from "@/constants/messages";
+import { toErrorResponse } from "@/lib/errors";
+import { logger } from "@/lib/logger";
+
+export async function POST(request: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json(
+        { success: false, message: MESSAGES.AUTH.UNAUTHORIZED },
+        { status: 401 },
+      );
+    }
+
+    const userRate = checkRateLimit(
+      `ai:workflow:${user.id}`,
+      apiConfig.rateLimit.aiRequestsPerMinute,
+      60_000,
+    );
+    if (!userRate.allowed) {
+      return NextResponse.json(
+        { success: false, message: MESSAGES.AI.RATE_LIMITED },
+        { status: 429 },
+      );
+    }
+
+    const body = await request.json();
+    const parsed = runWorkflowSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: MESSAGES.GENERIC.VALIDATION_FAILED,
+          errors: parsed.error.flatten(),
+        },
+        { status: 400 },
+      );
+    }
+
+    const { workspaceId, workflowId, input } = parsed.data;
+    const wsRate = checkRateLimit(
+      `ai:ws:${workspaceId}`,
+      apiConfig.rateLimit.aiRequestsPerMinute * 2,
+      60_000,
+    );
+    if (!wsRate.allowed) {
+      return NextResponse.json(
+        { success: false, message: MESSAGES.AI.RATE_LIMITED },
+        { status: 429 },
+      );
+    }
+
+    await requireWorkspacePermission(user.id, workspaceId, "ai:execute");
+
+    const workflow = await prisma.aiWorkflow.findFirst({
+      where: {
+        id: workflowId,
+        workspaceId,
+        OR: [{ isShared: true }, { createdById: user.id }],
+      },
+    });
+    if (!workflow) {
+      return NextResponse.json(
+        { success: false, message: "Workflow not found" },
+        { status: 404 },
+      );
+    }
+
+    const steps = parseWorkflowSteps(
+      workflow.stepsJson,
+      workflow.promptTemplate,
+    );
+    const cost = Math.max(1, Math.min(steps.length, 5));
+
+    const reservation = await reserveCredits({
+      workspaceId,
+      userId: user.id,
+      action: `WORKFLOW_RUN:${workflow.name}`,
+      model: "nexus-reasoner-1",
+      credits: cost,
+    });
+
+    const run = await prisma.workflowRun.create({
+      data: {
+        workflowId: workflow.id,
+        workspaceId,
+        userId: user.id,
+        status: "RUNNING",
+        input,
+        outputsJson: "[]",
+        creditsUsed: cost,
+      },
+    });
+
+    const encoder = new TextEncoder();
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const sendEvent = (event: Record<string, unknown>) => {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        };
+
+        sendEvent({
+          type: "meta",
+          runId: run.id,
+          totalSteps: steps.length,
+          credits: cost,
+        });
+
+        const outputs: WorkflowStepOutput[] = [];
+        let currentContext = input;
+        let totalTokens = 0;
+        let lastEngineLabel = "Deterministic demo engine";
+
+        try {
+          for (let i = 0; i < steps.length; i += 1) {
+            if (request.signal.aborted) {
+              throw new Error("Workflow execution aborted");
+            }
+
+            const step = steps[i];
+            sendEvent({
+              type: "step_start",
+              stepIndex: i,
+              title: step.title,
+            });
+
+            const stepPrompt = step.instruction.includes("{{input}}")
+              ? step.instruction.replace(/\{\{input\}\}/g, currentContext)
+              : `${step.instruction}\n\nContext from previous step:\n${currentContext}`;
+
+            const result = await generateAiCompletion({
+              model: "nexus-reasoner-1",
+              systemPrompt: `You are executing step ${i + 1} ("${step.title}") of workflow "${workflow.name}".`,
+              userPrompt: stepPrompt,
+              signal: request.signal,
+              timeoutMs: 30_000,
+            });
+
+            totalTokens += result.tokens;
+            lastEngineLabel = result.engineLabel;
+            currentContext = result.content;
+
+            const stepOut: WorkflowStepOutput = {
+              stepIndex: i,
+              title: step.title,
+              status: "COMPLETED",
+              output: result.content,
+              tokens: result.tokens,
+              engineLabel: result.engineLabel,
+            };
+            outputs.push(stepOut);
+
+            sendEvent({
+              type: "step_done",
+              ...stepOut,
+            });
+          }
+
+          await finalizeCredits({
+            usageLogId: reservation.id,
+            model: lastEngineLabel,
+            tokens: totalTokens,
+          });
+
+          await prisma.workflowRun.updateMany({
+            where: { id: run.id, workspaceId },
+            data: {
+              status: "COMPLETED",
+              outputsJson: JSON.stringify(outputs),
+            },
+          });
+
+          await prisma.aiWorkflow.updateMany({
+            where: { id: workflow.id, workspaceId },
+            data: { runCount: { increment: 1 } },
+          });
+
+          sendEvent({
+            type: "done",
+            runId: run.id,
+            finalOutput: currentContext,
+            tokens: totalTokens,
+            engineLabel: lastEngineLabel,
+            creditsUsed: cost,
+          });
+          controller.close();
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : "Workflow step failed";
+          await refundCredits({
+            workspaceId,
+            usageLogId: reservation.id,
+            credits: cost,
+          });
+          await prisma.workflowRun.updateMany({
+            where: { id: run.id, workspaceId },
+            data: {
+              status: "FAILED",
+              outputsJson: JSON.stringify(outputs),
+              creditsUsed: 0,
+              errorMessage: message,
+            },
+          });
+          sendEvent({
+            type: "error",
+            runId: run.id,
+            message,
+          });
+          controller.close();
+        }
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+      },
+    });
+  } catch (error) {
+    logger.error("POST /api/workflows/run error", "api/workflows/run", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return toErrorResponse(error);
+  }
+}

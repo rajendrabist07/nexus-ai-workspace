@@ -1,6 +1,10 @@
 import { prisma } from "@/lib/prisma/client";
-import { deterministicTaskBreakdown } from "@/lib/ai/prompts";
-import { generateAiCompletion } from "@/lib/ai/providers";
+import {
+  buildTaskBreakdownPrompt,
+  deterministicTaskBreakdown,
+  orchestratedTasksSchema,
+} from "@/lib/ai/prompts";
+import { generateAiCompletion, resolveAiProvider } from "@/lib/ai/providers";
 import {
   finalizeCredits,
   refundCredits,
@@ -11,6 +15,7 @@ import { AppError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import type {
   BreakdownGoalInput,
+  CommitOrchestratedTasksInput,
   CreateTaskInput,
   UpdateTaskInput,
 } from "@/lib/validations/task";
@@ -130,7 +135,17 @@ export async function deleteTask(
   return res;
 }
 
-export async function orchestrateGoalIntoTasks(
+function parseOrchestratedJson(raw: string) {
+  const cleaned = raw
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+  const parsedJson = JSON.parse(cleaned) as unknown;
+  return orchestratedTasksSchema.safeParse(parsedJson);
+}
+
+export async function previewGoalBreakdown(
   userId: string,
   input: BreakdownGoalInput,
 ) {
@@ -145,18 +160,84 @@ export async function orchestrateGoalIntoTasks(
     credits: cost,
   });
 
-  let aiResult;
+  const provider = resolveAiProvider("nexus-reasoner-1");
+  let engineLabel = "Deterministic demo engine";
+  let providerName = provider.name;
+
   try {
-    aiResult = await generateAiCompletion({
-      model: "nexus-reasoner-1",
-      systemPrompt: "Break down the goal into structured engineering tasks.",
-      userPrompt: input.goal,
-    });
+    if (provider.name === "deterministic") {
+      const fallback = deterministicTaskBreakdown(input.goal);
+      await finalizeCredits({
+        usageLogId: reservation.id,
+        model: engineLabel,
+        tokens: 180,
+      });
+      return {
+        tasks: fallback.map((t) => ({
+          title: t.title,
+          description: t.description,
+          priority: t.priority,
+          effortHours: t.estimatedHours,
+          order: t.order,
+        })),
+        provider: providerName,
+        engineLabel,
+      };
+    }
+
+    const { system, user } = buildTaskBreakdownPrompt(input.goal);
+    let totalTokens = 0;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const aiResult = await generateAiCompletion({
+        model: "nexus-reasoner-1",
+        systemPrompt:
+          attempt === 0
+            ? system
+            : `${system} Previous output failed JSON schema validation. Return ONLY valid JSON.`,
+        userPrompt: user,
+        jsonMode: true,
+      });
+      totalTokens += aiResult.tokens;
+      engineLabel = aiResult.engineLabel;
+      providerName = aiResult.provider;
+
+      try {
+        const validated = parseOrchestratedJson(aiResult.content);
+        if (validated.success) {
+          await finalizeCredits({
+            usageLogId: reservation.id,
+            model: engineLabel,
+            tokens: totalTokens,
+          });
+          return {
+            tasks: validated.data.tasks,
+            provider: providerName,
+            engineLabel,
+          };
+        }
+      } catch {
+        // retry once
+      }
+    }
+
+    const fallback = deterministicTaskBreakdown(input.goal);
     await finalizeCredits({
       usageLogId: reservation.id,
-      model: aiResult.model,
-      tokens: aiResult.tokens,
+      model: "Deterministic demo engine (fallback)",
+      tokens: totalTokens || 180,
     });
+    return {
+      tasks: fallback.map((t) => ({
+        title: t.title,
+        description: t.description,
+        priority: t.priority,
+        effortHours: t.estimatedHours,
+        order: t.order,
+      })),
+      provider: "deterministic" as const,
+      engineLabel: "Deterministic demo engine (fallback)",
+    };
   } catch (err) {
     await refundCredits({
       workspaceId: input.workspaceId,
@@ -165,11 +246,17 @@ export async function orchestrateGoalIntoTasks(
     });
     throw err;
   }
+}
 
-  const subtasks = deterministicTaskBreakdown(input.goal);
+export async function commitOrchestratedTasks(
+  userId: string,
+  input: CommitOrchestratedTasksInput,
+) {
+  await requireWorkspaceRole(userId, input.workspaceId, "MEMBER");
 
+  const sorted = [...input.tasks].sort((a, b) => a.order - b.order);
   const created = await prisma.$transaction(
-    subtasks.map((sub) =>
+    sorted.map((sub) =>
       prisma.task.create({
         data: {
           workspaceId: input.workspaceId,
@@ -178,8 +265,8 @@ export async function orchestrateGoalIntoTasks(
           description: sub.description,
           status: "TODO",
           priority: sub.priority,
-          estimatedHours: sub.estimatedHours,
-          tags: sub.tags,
+          estimatedHours: sub.effortHours,
+          tags: "ai-orchestrated",
           aiGenerated: true,
         },
       }),
@@ -197,4 +284,17 @@ export async function orchestrateGoalIntoTasks(
   });
 
   return created;
+}
+
+export async function orchestrateGoalIntoTasks(
+  userId: string,
+  input: BreakdownGoalInput,
+) {
+  const preview = await previewGoalBreakdown(userId, input);
+  return commitOrchestratedTasks(userId, {
+    workspaceId: input.workspaceId,
+    projectId: input.projectId ?? null,
+    goal: input.goal,
+    tasks: preview.tasks,
+  });
 }

@@ -1,13 +1,25 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Clock, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Clock,
+  GripVertical,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
-  breakdownGoalAction,
+  commitOrchestratedTasksAction,
   createTaskAction,
   deleteTaskAction,
+  previewGoalBreakdownAction,
   updateTaskAction,
 } from "@/actions/task";
 
@@ -23,6 +35,14 @@ interface TaskItem {
   estimatedHours: number | null;
   aiGenerated: boolean;
   tags: string;
+}
+
+interface ProposedTask {
+  title: string;
+  description: string;
+  priority: TaskPriority;
+  effortHours: number;
+  order: number;
 }
 
 const COLUMNS: Array<{ id: TaskStatus; label: string }> = [
@@ -43,28 +63,64 @@ export function TaskBoard({
   const [tasks, setTasks] = useState<TaskItem[]>(initialTasks);
   const [goal, setGoal] = useState("");
   const [orchestrating, setOrchestrating] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const [proposedTasks, setProposedTasks] = useState<ProposedTask[] | null>(
+    null,
+  );
+  const [proposedEngine, setProposedEngine] = useState<string>("");
 
   const [newTitle, setNewTitle] = useState("");
   const [newPriority, setNewPriority] = useState<TaskPriority>("MEDIUM");
   const [creating, setCreating] = useState(false);
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
+  const quickAddRef = useRef<HTMLInputElement>(null);
 
   async function handleAiBreakdown(e: FormEvent) {
     e.preventDefault();
     if (!goal.trim()) return;
     setOrchestrating(true);
     try {
-      const res = await breakdownGoalAction({ workspaceId, goal });
+      const res = await previewGoalBreakdownAction({ workspaceId, goal });
       if (!res.success || !res.data) {
         toast.error(res.error ?? "AI orchestration failed");
         return;
       }
-      const created = res.data as TaskItem[];
-      setTasks((prev) => [...created, ...prev]);
-      setGoal("");
-      toast.success(`Generated ${created.length} prioritized tasks`);
-      router.refresh();
+      const data = res.data as {
+        tasks: ProposedTask[];
+        engineLabel?: string;
+      };
+      setProposedTasks(data.tasks);
+      setProposedEngine(data.engineLabel ?? "Deterministic demo engine");
+      toast.success(
+        `Preview ready (${data.tasks.length} tasks). Review before inserting.`,
+      );
     } finally {
       setOrchestrating(false);
+    }
+  }
+
+  async function handleCommitProposed() {
+    if (!proposedTasks || proposedTasks.length === 0) return;
+    setCommitting(true);
+    try {
+      const res = await commitOrchestratedTasksAction({
+        workspaceId,
+        goal: goal.trim() || "Orchestrated Sprint Plan",
+        tasks: proposedTasks,
+      });
+      if (!res.success || !res.data) {
+        toast.error(res.error ?? "Failed to insert tasks");
+        return;
+      }
+      const created = res.data as TaskItem[];
+      setTasks((prev) => [...created, ...prev]);
+      setProposedTasks(null);
+      setGoal("");
+      toast.success(`Inserted ${created.length} prioritized tasks`);
+      router.refresh();
+    } finally {
+      setCommitting(false);
     }
   }
 
@@ -94,19 +150,35 @@ export function TaskBoard({
   }
 
   async function handleStatusChange(id: string, status: TaskStatus) {
+    const previous = tasks;
+    const current = tasks.find((t) => t.id === id);
+    if (!current || current.status === status) return;
+
     setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status } : t)));
     const res = await updateTaskAction({ id, workspaceId, status });
     if (!res.success) {
-      toast.error(res.error ?? "Update failed");
-      router.refresh();
+      setTasks(previous);
+      toast.error(res.error ?? "Update failed — reverted");
     }
   }
 
   async function handleDelete(id: string) {
+    const previous = tasks;
+    setTasks((prev) => prev.filter((t) => t.id !== id));
     const res = await deleteTaskAction(workspaceId, id);
-    if (res.success) {
-      setTasks((prev) => prev.filter((t) => t.id !== id));
-      toast.success("Task removed");
+    if (!res.success) {
+      setTasks(previous);
+      toast.error(res.error ?? "Delete failed — reverted");
+      return;
+    }
+    toast.success("Task removed");
+  }
+
+  function moveByOffset(task: TaskItem, delta: -1 | 1) {
+    const idx = COLUMNS.findIndex((c) => c.id === task.status);
+    const nextCol = COLUMNS[idx + delta];
+    if (nextCol) {
+      void handleStatusChange(task.id, nextCol.id);
     }
   }
 
@@ -126,7 +198,7 @@ export function TaskBoard({
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
               placeholder="e.g. Launch OAuth SSO and usage billing dashboard"
-              className="border-input bg-background flex-1 rounded-lg border px-3 py-2 text-xs outline-none"
+              className="border-input bg-background flex-1 rounded-lg border px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             />
             <button
               type="submit"
@@ -152,14 +224,16 @@ export function TaskBoard({
           </div>
           <div className="flex gap-2">
             <input
+              ref={quickAddRef}
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               placeholder="Task title..."
-              className="border-input bg-background flex-1 rounded-lg border px-3 py-2 text-xs outline-none"
+              className="border-input bg-background flex-1 rounded-lg border px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             />
             <select
               value={newPriority}
               onChange={(e) => setNewPriority(e.target.value as TaskPriority)}
+              aria-label="New task priority"
               className="border-input bg-background rounded-lg border px-2.5 py-2 text-xs outline-none"
             >
               <option value="LOW">Low</option>
@@ -179,13 +253,167 @@ export function TaskBoard({
         </form>
       </div>
 
+      {proposedTasks && proposedTasks.length > 0 && (
+        <div className="bg-card border-indigo-500/40 space-y-4 rounded-xl border p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">
+                Review Proposed Tasks ({proposedTasks.length})
+              </h2>
+              <p className="text-muted-foreground text-xs">
+                Generated by{" "}
+                <span className="font-mono font-medium">{proposedEngine}</span>.
+                Edit or remove tasks before inserting into your board.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setProposedTasks(null)}
+                className="border-border hover:bg-accent inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Discard</span>
+              </button>
+              <button
+                type="button"
+                disabled={committing}
+                onClick={() => void handleCommitProposed()}
+                className="bg-brand text-brand-foreground inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+              >
+                {committing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                <span>Insert {proposedTasks.length} Tasks</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {proposedTasks.map((pt, idx) => (
+              <div
+                key={`${pt.order}-${idx}`}
+                className="border-border bg-secondary/30 space-y-2 rounded-lg border p-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <input
+                    value={pt.title}
+                    onChange={(e) =>
+                      setProposedTasks((prev) =>
+                        prev
+                          ? prev.map((item, i) =>
+                              i === idx
+                                ? { ...item, title: e.target.value }
+                                : item,
+                            )
+                          : prev,
+                      )
+                    }
+                    className="border-input bg-background flex-1 rounded border px-2 py-1 text-xs font-semibold"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProposedTasks((prev) =>
+                        prev ? prev.filter((_, i) => i !== idx) : prev,
+                      )
+                    }
+                    aria-label="Remove proposed task"
+                    className="text-muted-foreground hover:text-red-400 p-1"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <p className="text-muted-foreground text-[11px]">
+                  {pt.description}
+                </p>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={pt.priority}
+                    onChange={(e) =>
+                      setProposedTasks((prev) =>
+                        prev
+                          ? prev.map((item, i) =>
+                              i === idx
+                                ? {
+                                    ...item,
+                                    priority: e.target.value as TaskPriority,
+                                  }
+                                : item,
+                            )
+                          : prev,
+                      )
+                    }
+                    className="border-input bg-background rounded border px-2 py-0.5 text-[11px]"
+                  >
+                    <option value="LOW">LOW</option>
+                    <option value="MEDIUM">MEDIUM</option>
+                    <option value="HIGH">HIGH</option>
+                    <option value="URGENT">URGENT</option>
+                  </select>
+                  <label className="text-muted-foreground flex items-center gap-1 text-[11px]">
+                    <span>Effort (h):</span>
+                    <input
+                      type="number"
+                      min={0.25}
+                      max={200}
+                      step={0.5}
+                      value={pt.effortHours}
+                      onChange={(e) =>
+                        setProposedTasks((prev) =>
+                          prev
+                            ? prev.map((item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      effortHours: Number(e.target.value) || 1,
+                                    }
+                                  : item,
+                              )
+                            : prev,
+                        )
+                      }
+                      className="border-input bg-background w-16 rounded border px-1.5 py-0.5 text-[11px]"
+                    />
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {COLUMNS.map((col) => {
+        {COLUMNS.map((col, colIdx) => {
           const colTasks = tasks.filter((t) => t.status === col.id);
+          const isDropTarget = dragOverCol === col.id;
           return (
             <div
               key={col.id}
-              className="bg-secondary/30 border-border flex flex-col rounded-xl border p-3.5"
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (dragOverCol !== col.id) setDragOverCol(col.id);
+              }}
+              onDragLeave={() => {
+                if (dragOverCol === col.id) setDragOverCol(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOverCol(null);
+                const taskId =
+                  e.dataTransfer.getData("text/plain") || draggedTaskId;
+                setDraggedTaskId(null);
+                if (taskId) {
+                  void handleStatusChange(taskId, col.id);
+                }
+              }}
+              className={`bg-secondary/30 flex min-h-[260px] flex-col rounded-xl border p-3.5 transition ${
+                isDropTarget
+                  ? "border-indigo-500 bg-indigo-500/5"
+                  : "border-border"
+              }`}
             >
               <div className="mb-3 flex items-center justify-between px-1">
                 <span className="text-xs font-semibold tracking-wide uppercase">
@@ -196,64 +424,114 @@ export function TaskBoard({
                 </span>
               </div>
 
-              <div className="space-y-2.5">
-                {colTasks.map((task) => (
-                  <div
-                    key={task.id}
-                    className="bg-card border-border rounded-lg border p-3 shadow-xs"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-semibold leading-snug">
-                        {task.title}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(task.id)}
-                        aria-label="Delete task"
-                        className="text-muted-foreground hover:text-red-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-
-                    {task.description && (
-                      <p className="text-muted-foreground mt-1.5 line-clamp-2 text-[11px]">
-                        {task.description}
-                      </p>
-                    )}
-
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="bg-secondary rounded px-1.5 py-0.5 font-mono text-[10px] font-medium">
-                          {task.priority}
-                        </span>
-                        {task.estimatedHours && (
-                          <span className="text-muted-foreground inline-flex items-center gap-0.5 text-[10px]">
-                            <Clock className="h-3 w-3" />
-                            {task.estimatedHours}h
+              <div className="flex-1 space-y-2.5">
+                {colTasks.length === 0 ? (
+                  <div className="border-border/70 text-muted-foreground flex h-36 flex-col items-center justify-center rounded-lg border border-dashed p-4 text-center text-xs">
+                    <p>No tasks in {col.label}</p>
+                    <button
+                      type="button"
+                      onClick={() => quickAddRef.current?.focus()}
+                      className="mt-2 font-medium text-indigo-400 hover:underline"
+                    >
+                      + Add a task
+                    </button>
+                  </div>
+                ) : (
+                  colTasks.map((task) => (
+                    <div
+                      key={task.id}
+                      draggable
+                      onDragStart={(e) => {
+                        setDraggedTaskId(task.id);
+                        e.dataTransfer.setData("text/plain", task.id);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragEnd={() => {
+                        setDraggedTaskId(null);
+                        setDragOverCol(null);
+                      }}
+                      className="bg-card border-border group rounded-lg border p-3 shadow-xs transition hover:border-indigo-500/40"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-1.5">
+                          <GripVertical
+                            className="text-muted-foreground/60 mt-0.5 h-3.5 w-3.5 shrink-0 cursor-grab"
+                            aria-hidden="true"
+                          />
+                          <span className="text-xs font-semibold leading-snug">
+                            {task.title}
                           </span>
-                        )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(task.id)}
+                          aria-label={`Delete task ${task.title}`}
+                          className="text-muted-foreground hover:text-red-400 shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
 
-                      <select
-                        value={task.status}
-                        onChange={(e) =>
-                          handleStatusChange(
-                            task.id,
-                            e.target.value as TaskStatus,
-                          )
-                        }
-                        className="border-border bg-background rounded border px-1.5 py-0.5 text-[10px] outline-none"
-                      >
-                        {COLUMNS.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </select>
+                      {task.description && (
+                        <p className="text-muted-foreground mt-1.5 line-clamp-2 text-[11px]">
+                          {task.description}
+                        </p>
+                      )}
+
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="bg-secondary rounded px-1.5 py-0.5 font-mono text-[10px] font-medium">
+                            {task.priority}
+                          </span>
+                          {task.estimatedHours && (
+                            <span className="text-muted-foreground inline-flex items-center gap-0.5 text-[10px]">
+                              <Clock className="h-3 w-3" />
+                              {task.estimatedHours}h
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={colIdx === 0}
+                            onClick={() => moveByOffset(task, -1)}
+                            aria-label={`Move ${task.title} left`}
+                            className="border-border hover:bg-accent rounded border p-0.5 disabled:opacity-30"
+                          >
+                            <ArrowLeft className="h-3 w-3" />
+                          </button>
+                          <select
+                            value={task.status}
+                            aria-label={`Status for ${task.title}`}
+                            onChange={(e) =>
+                              handleStatusChange(
+                                task.id,
+                                e.target.value as TaskStatus,
+                              )
+                            }
+                            className="border-border bg-background rounded border px-1.5 py-0.5 text-[10px] outline-none"
+                          >
+                            {COLUMNS.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={colIdx === COLUMNS.length - 1}
+                            onClick={() => moveByOffset(task, 1)}
+                            aria-label={`Move ${task.title} right`}
+                            className="border-border hover:bg-accent rounded border p-0.5 disabled:opacity-30"
+                          >
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           );
