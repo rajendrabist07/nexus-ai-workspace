@@ -10,8 +10,8 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      DIRECT_URL: ${{ secrets.DIRECT_URL }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/postgres' }}
+      DIRECT_URL: ${{ secrets.DIRECT_URL || secrets.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/postgres' }}
       BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET || 'ci-placeholder-secret-32-chars-minimum' }}
       BETTER_AUTH_URL: http://127.0.0.1:3000
       NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
@@ -23,7 +23,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -41,9 +41,14 @@ jobs:
       - name: Production build
         run: npm run build
 
-      - name: Install Playwright browsers
+      - name: Push Prisma schema (if live DB configured)
+        if: ${{ secrets.DATABASE_URL != '' }}
+        run: npx prisma db push
+
+      - name: Install Playwright browsers (if live DB configured)
+        if: ${{ secrets.DATABASE_URL != '' }}
         run: npx playwright install --with-deps chromium
 
-      - name: Run Playwright E2E
+      - name: Run Playwright E2E (if live DB configured)
+        if: ${{ secrets.DATABASE_URL != '' }}
         run: npx playwright test
-        if: ${{ env.DATABASE_URL != '' }}
