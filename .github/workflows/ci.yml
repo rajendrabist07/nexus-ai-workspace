@@ -9,10 +9,25 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: nexus_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/postgres' }}
-      DIRECT_URL: ${{ secrets.DIRECT_URL || secrets.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/postgres' }}
-      BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET || 'ci-placeholder-secret-32-chars-minimum' }}
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/nexus_ci
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/nexus_ci
+      BETTER_AUTH_SECRET: ci-placeholder-secret-32-chars-minimum
       BETTER_AUTH_URL: http://127.0.0.1:3000
       NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
 
@@ -41,14 +56,11 @@ jobs:
       - name: Production build
         run: npm run build
 
-      - name: Push Prisma schema (if live DB configured)
-        if: ${{ secrets.DATABASE_URL != '' }}
+      - name: Push Prisma schema
         run: npx prisma db push
 
-      - name: Install Playwright browsers (if live DB configured)
-        if: ${{ secrets.DATABASE_URL != '' }}
+      - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
-      - name: Run Playwright E2E (if live DB configured)
-        if: ${{ secrets.DATABASE_URL != '' }}
+      - name: Run Playwright E2E
         run: npx playwright test
