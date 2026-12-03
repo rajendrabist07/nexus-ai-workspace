@@ -168,6 +168,7 @@ export async function previewGoalBreakdown(
     if (provider.name === "deterministic") {
       const fallback = deterministicTaskBreakdown(input.goal);
       await finalizeCredits({
+        workspaceId: input.workspaceId,
         usageLogId: reservation.id,
         model: engineLabel,
         tokens: 180,
@@ -206,6 +207,7 @@ export async function previewGoalBreakdown(
         const validated = parseOrchestratedJson(aiResult.content);
         if (validated.success) {
           await finalizeCredits({
+            workspaceId: input.workspaceId,
             usageLogId: reservation.id,
             model: engineLabel,
             tokens: totalTokens,
@@ -223,6 +225,7 @@ export async function previewGoalBreakdown(
 
     const fallback = deterministicTaskBreakdown(input.goal);
     await finalizeCredits({
+      workspaceId: input.workspaceId,
       usageLogId: reservation.id,
       model: "Deterministic demo engine (fallback)",
       tokens: totalTokens || 180,

@@ -201,6 +201,13 @@ export async function POST(request: Request) {
                   usageLogId: reservation.id,
                   credits: cost,
                 });
+              } else {
+                await finalizeCredits({
+                  workspaceId,
+                  usageLogId: reservation.id,
+                  model: finalEngineLabel,
+                  tokens: Math.ceil(fullText.length / 4),
+                });
               }
               controller.close();
               return;
@@ -210,6 +217,7 @@ export async function POST(request: Request) {
           }
 
           await finalizeCredits({
+            workspaceId,
             usageLogId: reservation.id,
             model: finalEngineLabel,
             tokens: finalTokens,
@@ -244,11 +252,20 @@ export async function POST(request: Request) {
           });
           controller.close();
         } catch (err) {
-          await refundCredits({
-            workspaceId,
-            usageLogId: reservation.id,
-            credits: cost,
-          });
+          if (!fullText) {
+            await refundCredits({
+              workspaceId,
+              usageLogId: reservation.id,
+              credits: cost,
+            });
+          } else {
+            await finalizeCredits({
+              workspaceId,
+              usageLogId: reservation.id,
+              model: finalEngineLabel,
+              tokens: Math.ceil(fullText.length / 4),
+            });
+          }
           sendEvent({
             type: "error",
             message: err instanceof Error ? err.message : "Streaming error",

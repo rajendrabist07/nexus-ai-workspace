@@ -175,6 +175,7 @@ export async function POST(request: Request) {
           }
 
           await finalizeCredits({
+            workspaceId,
             usageLogId: reservation.id,
             model: lastEngineLabel,
             tokens: totalTokens,

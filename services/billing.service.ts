@@ -67,12 +67,17 @@ export async function reserveCredits(params: {
 }
 
 export async function finalizeCredits(params: {
+  workspaceId: string;
   usageLogId: string;
   model: string;
   tokens: number;
 }) {
-  return prisma.usageLog.update({
-    where: { id: params.usageLogId },
+  return prisma.usageLog.updateMany({
+    where: {
+      id: params.usageLogId,
+      workspaceId: params.workspaceId,
+      status: "RESERVED",
+    },
     data: {
       model: params.model,
       tokens: params.tokens,
@@ -84,19 +89,36 @@ export async function finalizeCredits(params: {
 export async function refundCredits(params: {
   workspaceId: string;
   usageLogId: string;
-  credits: number;
+  credits?: number;
 }) {
   return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`
-      UPDATE "Subscription"
-      SET "creditsUsed" = GREATEST(0, "creditsUsed" - ${params.credits}), "updatedAt" = NOW()
-      WHERE "workspaceId" = ${params.workspaceId}
-    `;
-
-    return tx.usageLog.update({
-      where: { id: params.usageLogId },
+    const claimed = await tx.usageLog.updateMany({
+      where: {
+        id: params.usageLogId,
+        workspaceId: params.workspaceId,
+        status: "RESERVED",
+      },
       data: { status: "REFUNDED" },
     });
+
+    if (claimed.count !== 1) {
+      return null;
+    }
+
+    const log = await tx.usageLog.findFirst({
+      where: { id: params.usageLogId, workspaceId: params.workspaceId },
+    });
+    const refundAmount = log?.credits ?? params.credits ?? 0;
+
+    if (refundAmount > 0) {
+      await tx.$executeRaw`
+        UPDATE "Subscription"
+        SET "creditsUsed" = GREATEST(0, "creditsUsed" - ${refundAmount}), "updatedAt" = NOW()
+        WHERE "workspaceId" = ${params.workspaceId}
+      `;
+    }
+
+    return log;
   });
 }
 
@@ -117,6 +139,7 @@ export async function checkAndConsumeCredits(params: {
   });
 
   await finalizeCredits({
+    workspaceId: params.workspaceId,
     usageLogId: reserved.id,
     model: params.model,
     tokens: params.tokens,

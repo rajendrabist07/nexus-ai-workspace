@@ -153,6 +153,7 @@ export async function executeWorkflow(userId: string, input: RunWorkflowInput) {
     }
 
     await finalizeCredits({
+      workspaceId: input.workspaceId,
       usageLogId: reservation.id,
       model: lastEngineLabel,
       tokens: totalTokens,

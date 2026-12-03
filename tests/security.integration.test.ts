@@ -354,6 +354,35 @@ vi.mock("@/lib/prisma/client", () => {
         state.usageLogs.push(row);
         return row;
       },
+      findFirst: async ({
+        where,
+      }: {
+        where: { id: string; workspaceId: string };
+      }) =>
+        state.usageLogs.find(
+          (u) => u.id === where.id && u.workspaceId === where.workspaceId,
+        ) ?? null,
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { id: string; workspaceId: string; status?: string };
+        data: Partial<UsageLogRow>;
+      }) => {
+        let count = 0;
+        state.usageLogs = state.usageLogs.map((u) => {
+          if (
+            u.id === where.id &&
+            u.workspaceId === where.workspaceId &&
+            (!where.status || u.status === where.status)
+          ) {
+            count += 1;
+            return { ...u, ...data };
+          }
+          return u;
+        });
+        return { count };
+      },
       update: async ({
         where,
         data,
@@ -645,5 +674,42 @@ describe("Multi-Tenant Isolation, RBAC & Atomic Credits", () => {
     });
     expect(state.subscriptions[0].creditsUsed).toBe(245);
     expect(state.usageLogs[0].status).toBe("REFUNDED");
+  });
+
+  it("is idempotent on double-refund and blocks cross-workspace refund", async () => {
+    const reserved = await reserveCredits({
+      workspaceId: "ws_a",
+      userId: "user_a",
+      action: "COPILOT_CHAT",
+      model: "nexus-reasoner-1",
+      credits: 3,
+    });
+    expect(state.subscriptions[0].creditsUsed).toBe(248);
+
+    // Cross-workspace refund attempt must be a no-op
+    const crossResult = await refundCredits({
+      workspaceId: "ws_b",
+      usageLogId: reserved.id,
+      credits: 3,
+    });
+    expect(crossResult).toBeNull();
+    expect(state.subscriptions[0].creditsUsed).toBe(248);
+
+    // First valid refund succeeds
+    await refundCredits({
+      workspaceId: "ws_a",
+      usageLogId: reserved.id,
+      credits: 3,
+    });
+    expect(state.subscriptions[0].creditsUsed).toBe(245);
+
+    // Second refund on same usageLogId is idempotent (no double-refund)
+    const secondResult = await refundCredits({
+      workspaceId: "ws_a",
+      usageLogId: reserved.id,
+      credits: 3,
+    });
+    expect(secondResult).toBeNull();
+    expect(state.subscriptions[0].creditsUsed).toBe(245);
   });
 });

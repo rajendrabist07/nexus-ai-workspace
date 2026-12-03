@@ -469,8 +469,12 @@ export async function* streamAiCompletion(
   unknown
 > {
   const provider = resolveAiProvider(options.model);
+  let emittedToken = false;
   try {
     for await (const chunk of provider.stream(options)) {
+      if (chunk.type === "token" && chunk.text) {
+        emittedToken = true;
+      }
       yield {
         ...chunk,
         provider: provider.name,
@@ -478,10 +482,12 @@ export async function* streamAiCompletion(
       };
     }
   } catch (error) {
-    if (options.signal?.aborted) {
+    if (options.signal?.aborted || emittedToken) {
       yield {
         type: "error",
-        message: "Request aborted",
+        message: options.signal?.aborted
+          ? "Request aborted"
+          : "Stream interrupted",
         provider: provider.name,
         engineLabel: getEngineLabel(provider.name, options.model),
       };
