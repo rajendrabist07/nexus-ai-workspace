@@ -3,12 +3,16 @@
 import { FormEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Check,
   Clock,
   GripVertical,
   Loader2,
+  Minus,
   Plus,
   Sparkles,
   Trash2,
@@ -52,15 +56,44 @@ const COLUMNS: Array<{ id: TaskStatus; label: string }> = [
   { id: "DONE", label: "Done" },
 ];
 
+const PRIORITY_BADGES: Record<
+  TaskPriority,
+  { className: string; Icon: typeof AlertTriangle; label: string }
+> = {
+  URGENT: {
+    className: "bg-destructive text-destructive-foreground",
+    Icon: AlertTriangle,
+    label: "URGENT",
+  },
+  HIGH: {
+    className: "bg-warn text-warn-foreground",
+    Icon: ArrowUp,
+    label: "HIGH",
+  },
+  MEDIUM: {
+    className: "bg-info text-info-foreground",
+    Icon: Minus,
+    label: "MEDIUM",
+  },
+  LOW: {
+    className: "bg-secondary text-muted-foreground border border-border",
+    Icon: ArrowDown,
+    label: "LOW",
+  },
+};
+
 export function TaskBoard({
   workspaceId,
   initialTasks,
+  canEdit = true,
 }: {
   workspaceId: string;
   initialTasks: TaskItem[];
+  canEdit?: boolean;
 }) {
   const router = useRouter();
   const [tasks, setTasks] = useState<TaskItem[]>(initialTasks);
+  const [mobileCol, setMobileCol] = useState<TaskStatus>("TODO");
   const [goal, setGoal] = useState("");
   const [orchestrating, setOrchestrating] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -227,8 +260,9 @@ export function TaskBoard({
               ref={quickAddRef}
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="Task title..."
-              className="border-input bg-background flex-1 rounded-lg border px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              placeholder={canEdit ? "Task title..." : "Read-only (Viewer)"}
+              disabled={!canEdit}
+              className="border-input bg-background flex-1 rounded-lg border px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-50"
             />
             <select
               value={newPriority}
@@ -243,8 +277,8 @@ export function TaskBoard({
             </select>
             <button
               type="submit"
-              disabled={creating}
-              className="bg-primary text-primary-foreground inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition hover:opacity-90"
+              disabled={!canEdit || creating}
+              className="bg-brand text-brand-foreground inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Add</span>
@@ -254,7 +288,7 @@ export function TaskBoard({
       </div>
 
       {proposedTasks && proposedTasks.length > 0 && (
-        <div className="bg-card border-indigo-500/40 space-y-4 rounded-xl border p-5">
+        <div className="bg-card border-brand/40 space-y-4 rounded-xl border p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold">
@@ -385,6 +419,37 @@ export function TaskBoard({
         </div>
       )}
 
+      {/* Mobile (< md) column filter tabs */}
+      <div
+        role="tablist"
+        aria-label="Task status columns"
+        className="border-border bg-secondary flex gap-1 overflow-x-auto rounded-xl border p-1 md:hidden"
+      >
+        {COLUMNS.map((col) => {
+          const count = tasks.filter((t) => t.status === col.id).length;
+          const active = mobileCol === col.id;
+          return (
+            <button
+              key={col.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setMobileCol(col.id)}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium whitespace-nowrap transition ${
+                active
+                  ? "bg-brand text-brand-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span>{col.label}</span>
+              <span className="font-mono text-[10px] tabular-nums opacity-85">
+                ({count})
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         {COLUMNS.map((col, colIdx) => {
           const colTasks = tasks.filter((t) => t.status === col.id);
@@ -393,6 +458,7 @@ export function TaskBoard({
             <div
               key={col.id}
               onDragOver={(e) => {
+                if (!canEdit) return;
                 e.preventDefault();
                 if (dragOverCol !== col.id) setDragOverCol(col.id);
               }}
@@ -400,6 +466,7 @@ export function TaskBoard({
                 if (dragOverCol === col.id) setDragOverCol(null);
               }}
               onDrop={(e) => {
+                if (!canEdit) return;
                 e.preventDefault();
                 setDragOverCol(null);
                 const taskId =
@@ -409,9 +476,11 @@ export function TaskBoard({
                   void handleStatusChange(taskId, col.id);
                 }
               }}
-              className={`bg-secondary/30 flex min-h-[260px] flex-col rounded-xl border p-3.5 transition ${
+              className={`${
+                mobileCol === col.id ? "flex" : "hidden md:flex"
+              } bg-secondary/40 min-h-[260px] flex-col rounded-xl border p-3.5 transition ${
                 isDropTarget
-                  ? "border-indigo-500 bg-indigo-500/5"
+                  ? "border-brand bg-brand/5"
                   : "border-border"
               }`}
             >
@@ -419,29 +488,36 @@ export function TaskBoard({
                 <span className="text-xs font-semibold tracking-wide uppercase">
                   {col.label}
                 </span>
-                <span className="bg-background border-border rounded-full border px-2 py-0.5 font-mono text-[10px]">
+                <span className="bg-background border-border rounded-full border px-2 py-0.5 font-mono text-[10px] tabular-nums">
                   {colTasks.length}
                 </span>
               </div>
 
               <div className="flex-1 space-y-2.5">
                 {colTasks.length === 0 ? (
-                  <div className="border-border/70 text-muted-foreground flex h-36 flex-col items-center justify-center rounded-lg border border-dashed p-4 text-center text-xs">
+                  <div className="bg-ledger-grid border-border/70 text-muted-foreground flex h-36 flex-col items-center justify-center rounded-lg border border-dashed p-4 text-center text-xs">
                     <p>No tasks in {col.label}</p>
-                    <button
-                      type="button"
-                      onClick={() => quickAddRef.current?.focus()}
-                      className="mt-2 font-medium text-indigo-400 hover:underline"
-                    >
-                      + Add a task
-                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => quickAddRef.current?.focus()}
+                        className="text-brand mt-2 font-medium hover:underline"
+                      >
+                        + Add a task
+                      </button>
+                    )}
                   </div>
                 ) : (
-                  colTasks.map((task) => (
+                  colTasks.map((task) => {
+                    const badge =
+                      PRIORITY_BADGES[task.priority] ?? PRIORITY_BADGES.MEDIUM;
+                    const PriorityIcon = badge.Icon;
+                    return (
                     <div
                       key={task.id}
-                      draggable
+                      draggable={canEdit}
                       onDragStart={(e) => {
+                        if (!canEdit) return;
                         setDraggedTaskId(task.id);
                         e.dataTransfer.setData("text/plain", task.id);
                         e.dataTransfer.effectAllowed = "move";
@@ -450,7 +526,7 @@ export function TaskBoard({
                         setDraggedTaskId(null);
                         setDragOverCol(null);
                       }}
-                      className="bg-card border-border group rounded-lg border p-3 shadow-xs transition hover:border-indigo-500/40"
+                      className="bg-card border-border group hover:border-brand/60 rounded-lg border p-3 transition"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-start gap-1.5">
@@ -462,14 +538,16 @@ export function TaskBoard({
                             {task.title}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(task.id)}
-                          aria-label={`Delete task ${task.title}`}
-                          className="text-muted-foreground hover:text-red-400 shrink-0"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(task.id)}
+                            aria-label={`Delete task ${task.title}`}
+                            className="text-muted-foreground hover:text-destructive shrink-0"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
 
                       {task.description && (
@@ -480,57 +558,63 @@ export function TaskBoard({
 
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
-                          <span className="bg-secondary rounded px-1.5 py-0.5 font-mono text-[10px] font-medium">
-                            {task.priority}
+                          <span
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${badge.className}`}
+                          >
+                            <PriorityIcon className="h-2.5 w-2.5" aria-hidden="true" />
+                            <span>{badge.label}</span>
                           </span>
                           {task.estimatedHours && (
-                            <span className="text-muted-foreground inline-flex items-center gap-0.5 text-[10px]">
+                            <span className="text-muted-foreground inline-flex items-center gap-0.5 font-mono text-[10px] tabular-nums">
                               <Clock className="h-3 w-3" />
                               {task.estimatedHours}h
                             </span>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={colIdx === 0}
-                            onClick={() => moveByOffset(task, -1)}
-                            aria-label={`Move ${task.title} left`}
-                            className="border-border hover:bg-accent rounded border p-0.5 disabled:opacity-30"
-                          >
-                            <ArrowLeft className="h-3 w-3" />
-                          </button>
-                          <select
-                            value={task.status}
-                            aria-label={`Status for ${task.title}`}
-                            onChange={(e) =>
-                              handleStatusChange(
-                                task.id,
-                                e.target.value as TaskStatus,
-                              )
-                            }
-                            className="border-border bg-background rounded border px-1.5 py-0.5 text-[10px] outline-none"
-                          >
-                            {COLUMNS.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.label}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            disabled={colIdx === COLUMNS.length - 1}
-                            onClick={() => moveByOffset(task, 1)}
-                            aria-label={`Move ${task.title} right`}
-                            className="border-border hover:bg-accent rounded border p-0.5 disabled:opacity-30"
-                          >
-                            <ArrowRight className="h-3 w-3" />
-                          </button>
-                        </div>
+                        {canEdit && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={colIdx === 0}
+                              onClick={() => moveByOffset(task, -1)}
+                              aria-label={`Move ${task.title} left`}
+                              className="border-border hover:bg-accent rounded border p-0.5 disabled:opacity-30"
+                            >
+                              <ArrowLeft className="h-3 w-3" />
+                            </button>
+                            <select
+                              value={task.status}
+                              aria-label={`Status for ${task.title}`}
+                              onChange={(e) =>
+                                handleStatusChange(
+                                  task.id,
+                                  e.target.value as TaskStatus,
+                                )
+                              }
+                              className="border-border bg-background rounded border px-1.5 py-0.5 text-[10px] outline-none"
+                            >
+                              {COLUMNS.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.label}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={colIdx === COLUMNS.length - 1}
+                              onClick={() => moveByOffset(task, 1)}
+                              aria-label={`Move ${task.title} right`}
+                              className="border-border hover:bg-accent rounded border p-0.5 disabled:opacity-30"
+                            >
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
-                  ))
+                  );
+                  })
                 )}
               </div>
             </div>

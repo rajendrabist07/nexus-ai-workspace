@@ -28,6 +28,8 @@ export default async function TasksPage() {
 
   const tasks = await getTasksByWorkspace(active.id);
 
+  const canEdit = active.memberships[0]?.role !== "VIEWER";
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <div>
@@ -40,7 +42,11 @@ export default async function TasksPage() {
         </p>
       </div>
 
-      <TaskBoard workspaceId={active.id} initialTasks={tasks} />
+      <TaskBoard
+        workspaceId={active.id}
+        initialTasks={tasks}
+        canEdit={canEdit}
+      />
     </div>
   );
 }
