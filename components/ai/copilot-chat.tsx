@@ -25,6 +25,7 @@ import {
   Send,
   Sparkles,
   Square,
+  User,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
