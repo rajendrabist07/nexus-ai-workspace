@@ -60,7 +60,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const { workspaceId, threadId, model, message, mentions } = parsed.data;
+    const { workspaceId, threadId, model, message, mentions, attachments } =
+      parsed.data;
     const wsRate = await checkRateLimitWithPolicy(
       `ai:ws:${workspaceId}`,
       apiConfig.rateLimit.aiRequestsPerMinute * 2,
@@ -131,7 +132,11 @@ export async function POST(request: Request) {
       }));
     const history = truncateHistoryByTokenBudget(rawHistory, 3000);
 
-    const cost = 1;
+    const attachmentChars = attachments.reduce(
+      (sum, a) => sum + a.content.length,
+      0,
+    );
+    const cost = 1 + Math.min(2, Math.floor(attachmentChars / 25_000));
     const reservation = await reserveCredits({
       workspaceId,
       userId: user.id,
@@ -154,7 +159,7 @@ export async function POST(request: Request) {
         },
       }));
 
-    const systemPrompt = buildCopilotSystemPrompt(citations);
+    const systemPrompt = buildCopilotSystemPrompt(citations, attachments);
     const encoder = new TextEncoder();
 
     const stream = new ReadableStream<Uint8Array>({

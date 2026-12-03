@@ -1,6 +1,15 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ChangeEvent,
+  FormEvent,
+  KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import {
   Bot,
@@ -10,15 +19,22 @@ import {
   FileText,
   History,
   Loader2,
+  Paperclip,
+  PanelLeftOpen,
   Plus,
   Send,
   Sparkles,
   Square,
-  User,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiConfig } from "@/config/api";
+import {
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+  stripControlChars,
+  type AiAttachmentInput,
+} from "@/lib/validations/ai";
 import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
 
 interface ContextItem {
@@ -63,17 +79,37 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
   const [model, setModel] = useState<string>(apiConfig.ai.defaultModel);
   const [input, setInput] = useState("");
   const [mentions, setMentions] = useState<ContextItem[]>([]);
+  const [attachments, setAttachments] = useState<AiAttachmentInput[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
+
+  // Inline @mention popover state
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [activeMentionIndex, setActiveMentionIndex] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const isNearBottomRef = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
   const idCounterRef = useRef(0);
+
+  const mentionCandidates = useMemo<ContextItem[]>(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    const all: ContextItem[] = [
+      ...docs.map((d) => ({ type: "doc" as const, id: d.id, title: d.title })),
+      ...tasks.map((t) => ({ type: "task" as const, id: t.id, title: t.title })),
+    ];
+    return all
+      .filter((item) => item.title.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [mentionQuery, docs, tasks]);
 
   const loadThreads = useCallback(async () => {
     try {
@@ -136,6 +172,80 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
 
   function removeMention(id: string) {
     setMentions((prev) => prev.filter((m) => m.id !== id));
+  }
+
+  function removeAttachment(name: string) {
+    setAttachments((prev) => prev.filter((a) => a.name !== name));
+  }
+
+  function handleInputChange(value: string) {
+    setInput(value);
+    const match = value.match(/(?:^|\s)@([^\s@]*)$/);
+    if (match) {
+      setMentionQuery(match[1] ?? "");
+      setActiveMentionIndex(0);
+    } else {
+      setMentionQuery(null);
+    }
+  }
+
+  function selectInlineMention(item: ContextItem) {
+    addMention(item);
+    setInput((prev) => prev.replace(/(?:^|\s)@([^\s@]*)$/, (m) => (m.startsWith(" ") ? " " : "")));
+    setMentionQuery(null);
+    inputRef.current?.focus();
+  }
+
+  function handleInputKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (mentionQuery === null || mentionCandidates.length === 0) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveMentionIndex((i) => (i + 1) % mentionCandidates.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveMentionIndex((i) =>
+        i === 0 ? mentionCandidates.length - 1 : i - 1,
+      );
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const chosen = mentionCandidates[activeMentionIndex];
+      if (chosen) selectInlineMention(chosen);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setMentionQuery(null);
+    }
+  }
+
+  async function handleFileAttach(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    if (attachments.length + files.length > MAX_ATTACHMENTS) {
+      toast.error(`Maximum ${MAX_ATTACHMENTS} local files (.md/.txt) allowed.`);
+      return;
+    }
+
+    for (const file of files) {
+      if (!/\.(md|txt)$/i.test(file.name)) {
+        toast.error(`Skipped "${file.name}": only .md and .txt are allowed.`);
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        toast.error(`Skipped "${file.name}": exceeds 100 KB limit.`);
+        continue;
+      }
+      const rawText = await file.text();
+      const cleaned = stripControlChars(rawText);
+      setAttachments((prev) => {
+        if (prev.some((a) => a.name === file.name)) return prev;
+        return [
+          ...prev,
+          { name: file.name, content: cleaned, sizeBytes: file.size },
+        ];
+      });
+    }
   }
 
   function startNewChat() {
@@ -256,8 +366,8 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
           mentions: mentions.map((m) => ({
             type: m.type,
             id: m.id,
-            title: m.title,
           })),
+          attachments,
         }),
       });
 
@@ -386,7 +496,24 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
-      <div className="bg-card border-border space-y-4 rounded-xl border p-4 lg:col-span-1">
+      <div
+        className={`${
+          contextDrawerOpen ? "block" : "hidden"
+        } bg-card border-border space-y-4 rounded-xl border p-4 lg:col-span-1 lg:block`}
+      >
+        <div className="flex items-center justify-between lg:hidden">
+          <span className="text-muted-foreground text-xs font-semibold uppercase">
+            Workspace Context
+          </span>
+          <button
+            type="button"
+            onClick={() => setContextDrawerOpen(false)}
+            aria-label="Close context drawer"
+            className="hover:bg-accent rounded p-1"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
         <button
           type="button"
           onClick={startNewChat}
@@ -494,11 +621,20 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
         </div>
       </div>
 
-      <div className="bg-card border-border flex h-[640px] flex-col overflow-hidden rounded-xl border lg:col-span-3">
-        <div className="border-border bg-card flex shrink-0 items-center justify-between border-b px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-indigo-400" />
-            <span className="text-sm font-semibold">
+      <div className="bg-card border-border flex h-[calc(100dvh-11rem)] min-h-[460px] flex-col overflow-hidden rounded-xl border lg:col-span-3 lg:h-[640px]">
+        <div className="border-border bg-card flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setContextDrawerOpen((v) => !v)}
+              aria-label="Toggle workspace context"
+              className="border-border hover:bg-accent inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs lg:hidden"
+            >
+              <PanelLeftOpen className="h-3.5 w-3.5" />
+              <span>Context</span>
+            </button>
+            <Bot className="text-brand h-4 w-4 shrink-0" />
+            <span className="truncate text-sm font-semibold">
               Context-Aware Copilot
             </span>
           </div>
@@ -674,14 +810,52 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
 
         <form
           onSubmit={handleSubmit}
-          className="border-border bg-card shrink-0 border-t p-4"
+          className="border-border bg-card relative shrink-0 border-t p-4"
         >
-          {mentions.length > 0 && (
+          {mentionQuery !== null && mentionCandidates.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="Mention workspace docs or tasks"
+              aria-activedescendant={`mention-opt-${activeMentionIndex}`}
+              className="bg-popover border-border absolute right-4 bottom-full left-4 z-30 mb-2 max-h-56 overflow-y-auto rounded-xl border p-1.5 shadow-md"
+            >
+              {mentionCandidates.map((item, idx) => (
+                <button
+                  key={`${item.type}-${item.id}`}
+                  id={`mention-opt-${idx}`}
+                  role="option"
+                  aria-selected={idx === activeMentionIndex}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectInlineMention(item);
+                  }}
+                  className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs transition ${
+                    idx === activeMentionIndex
+                      ? "bg-brand text-brand-foreground"
+                      : "hover:bg-accent"
+                  }`}
+                >
+                  {item.type === "doc" ? (
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <CheckSquare className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="truncate font-medium">{item.title}</span>
+                  <span className="ml-auto font-mono text-[10px] uppercase opacity-75">
+                    {item.type}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {(mentions.length > 0 || attachments.length > 0) && (
             <div className="mb-2.5 flex flex-wrap gap-1.5">
               {mentions.map((m) => (
                 <span
                   key={`${m.type}-${m.id}`}
-                  className="bg-indigo-500/15 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-indigo-400"
+                  className="border-border bg-secondary text-brand inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium"
                 >
                   <span>
                     @{m.type}: {m.title}
@@ -695,15 +869,54 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
                   </button>
                 </span>
               ))}
+              {attachments.map((a) => (
+                <span
+                  key={a.name}
+                  className="border-border bg-secondary text-info inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium"
+                >
+                  <Paperclip className="h-3 w-3" />
+                  <span>
+                    {a.name} ({Math.max(1, Math.ceil(a.sizeBytes / 1024))} KB)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeAttachment(a.name)}
+                    aria-label={`Remove attachment ${a.name}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
             </div>
           )}
 
           <div className="flex gap-2">
             <input
+              ref={fileInputRef}
+              type="file"
+              accept=".md,.txt,text/markdown,text/plain"
+              multiple
+              onChange={(e) => void handleFileAttach(e)}
+              className="hidden"
+              aria-label="Attach local markdown or text files"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={streaming || attachments.length >= MAX_ATTACHMENTS}
+              title="Attach .md or .txt file (max 3 files, 100 KB each)"
+              aria-label="Attach local .md or .txt file"
+              className="border-border bg-secondary hover:bg-accent inline-flex shrink-0 items-center justify-center rounded-xl border px-3 py-2.5 text-xs transition disabled:opacity-50"
+            >
+              <Paperclip className="h-4 w-4" />
+            </button>
+            <input
+              ref={inputRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Message Nexus Copilot (attach @docs or @tasks for RAG)..."
-              className="border-input bg-background focus:border-ring flex-1 rounded-xl border px-4 py-2.5 text-sm outline-none"
+              onChange={(e) => handleInputChange(e.target.value)}
+              onKeyDown={handleInputKeyDown}
+              placeholder="Message Copilot (type @ to attach docs/tasks)..."
+              className="border-input bg-background focus:border-ring min-w-0 flex-1 rounded-xl border px-4 py-2.5 text-sm outline-none"
             />
             {streaming ? (
               <button
