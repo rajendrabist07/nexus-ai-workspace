@@ -53,8 +53,8 @@ export function InteractivePlayground() {
   const current = PLAYGROUND_MODES[mode];
 
   return (
-    <div className="bg-card border-border overflow-hidden rounded-2xl border shadow-2xl">
-      <div className="border-border bg-secondary/50 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+    <div className="bg-card border-border overflow-hidden rounded-xl border">
+      <div className="border-border bg-secondary flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <div className="flex items-center gap-2">
           {(
             [
@@ -67,9 +67,9 @@ export function InteractivePlayground() {
               key={key}
               type="button"
               onClick={() => setMode(key)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
                 mode === key
-                  ? "bg-indigo-600 text-white"
+                  ? "bg-brand text-brand-foreground"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground"
               }`}
             >
@@ -79,7 +79,7 @@ export function InteractivePlayground() {
           ))}
         </div>
         <span className="text-muted-foreground inline-flex items-center gap-1 font-mono text-[11px]">
-          <Sparkles className="h-3 w-3 text-indigo-400" />
+          <Sparkles className="text-brand h-3 w-3" />
           Simulated preview
         </span>
       </div>
@@ -89,15 +89,15 @@ export function InteractivePlayground() {
           <p className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
             Input Context
           </p>
-          <div className="bg-secondary/60 border-border mt-3 rounded-xl border p-4 font-mono text-xs leading-relaxed">
+          <div className="bg-secondary border-border mt-3 rounded-lg border p-4 font-mono text-xs leading-relaxed">
             {current.prompt}
           </div>
         </div>
         <div className="p-6">
-          <p className="text-[11px] font-semibold tracking-wider text-indigo-400 uppercase">
+          <p className="text-brand text-[11px] font-semibold tracking-wider uppercase">
             Structured Output
           </p>
-          <pre className="bg-background border-border mt-3 rounded-xl border p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+          <pre className="bg-background border-border mt-3 rounded-lg border p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
             {current.output}
           </pre>
         </div>
@@ -125,7 +125,7 @@ export function PricingSection() {
           max={50}
           value={seats}
           onChange={(e) => setSeats(Number(e.target.value))}
-          className="mt-2 w-full accent-indigo-500"
+          className="mt-2 w-full accent-[var(--brand)]"
         />
         <p className="text-muted-foreground mt-1.5 text-[11px]">
           Formula: Base plan + $4/seat above 5 seats (Starter stays $0 up to 3 seats)
@@ -144,9 +144,9 @@ export function PricingSection() {
           return (
             <div
               key={key}
-              className={`flex flex-col justify-between rounded-2xl border p-6 ${
+              className={`flex flex-col justify-between rounded-xl border p-6 ${
                 recommended
-                  ? "border-indigo-500 bg-indigo-500/5 shadow-xl"
+                  ? "border-brand bg-card"
                   : "border-border bg-card"
               }`}
             >
@@ -154,14 +154,14 @@ export function PricingSection() {
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-semibold">{plan.name}</h3>
                   {recommended && (
-                    <span className="rounded-full bg-indigo-600 px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                    <span className="bg-brand text-brand-foreground rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold uppercase">
                       Recommended
                     </span>
                   )}
                 </div>
-                <p className="mt-4 text-3xl font-bold">
+                <p className="mt-4 font-mono text-3xl font-bold tabular-nums">
                   ${totalEstimate}
-                  <span className="text-muted-foreground text-xs font-normal">
+                  <span className="text-muted-foreground font-sans text-xs font-normal">
                     /mo est.
                   </span>
                 </p>
@@ -171,7 +171,7 @@ export function PricingSection() {
                       key={feat}
                       className="text-muted-foreground flex items-start gap-2 text-xs"
                     >
-                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <Check className="text-success mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>{feat}</span>
                     </li>
                   ))}
@@ -182,7 +182,7 @@ export function PricingSection() {
                 href="/register"
                 className={`mt-6 block w-full rounded-lg py-2.5 text-center text-xs font-semibold transition ${
                   recommended
-                    ? "bg-indigo-600 text-white hover:bg-indigo-500"
+                    ? "bg-brand text-brand-foreground hover:opacity-90"
                     : "border-border bg-secondary hover:bg-accent border"
                 }`}
               >
@@ -261,9 +261,9 @@ export function FeatureBento() {
         return (
           <div
             key={f.title}
-            className="bg-card border-border rounded-2xl border p-6 transition hover:border-indigo-500/40"
+            className="bg-card border-border hover:border-brand/60 rounded-xl border p-6 transition"
           >
-            <div className="inline-flex rounded-xl bg-indigo-500/15 p-2.5 text-indigo-400">
+            <div className="border-border bg-secondary text-brand inline-flex rounded-lg border p-2.5">
               <Icon className="h-5 w-5" />
             </div>
             <h3 className="mt-4 text-base font-semibold">{f.title}</h3>

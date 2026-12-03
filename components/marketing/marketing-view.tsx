@@ -69,34 +69,34 @@ export function MarketingView() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-24 px-4 py-16 sm:px-6">
-        <section className="mx-auto flex max-w-3xl flex-col items-center text-center">
-          <span className="border-border bg-secondary/70 inline-flex items-center gap-2 rounded-full border px-3.5 py-1 text-xs font-medium text-indigo-400">
+        <section className="bg-ledger-grid border-border bg-card/40 mx-auto flex max-w-4xl flex-col items-center rounded-xl border px-6 py-14 text-center sm:px-10">
+          <span className="border-border bg-secondary inline-flex items-center gap-2 rounded-md border px-3 py-1 font-mono text-xs font-medium text-brand">
             <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Multi-Tenant RBAC • RAG Copilot • Usage Metering</span>
+            <span>Multi-Tenant RBAC • RAG Copilot • Credit Ledger</span>
           </span>
 
           <h1 className="mt-6 text-4xl font-bold tracking-tight sm:text-6xl">
             Replace tool fatigue with one{" "}
-            <span className="text-indigo-400">AI Workspace</span>
+            <span className="text-brand">AI Workspace</span>
           </h1>
 
           <p className="text-muted-foreground mt-5 max-w-2xl text-base leading-relaxed sm:text-lg">
             Unify Smart Docs, Kanban Task Orchestration, Context-Aware AI
-            Copilot, and Prompt Workflows inside a single high-speed operating
-            system.
+            Copilot, and Prompt Workflows inside a single tenant-isolated
+            operating ledger.
           </p>
 
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Link
               href="/register"
-              className="bg-brand text-brand-foreground inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold shadow-md transition hover:opacity-90"
+              className="bg-brand text-brand-foreground inline-flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-semibold transition hover:opacity-90"
             >
               <span>Create Free Workspace</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
               href="/login"
-              className="border-border bg-card hover:bg-accent inline-flex items-center gap-2 rounded-xl border px-6 py-3 text-sm font-semibold transition"
+              className="border-border bg-card hover:bg-accent inline-flex items-center gap-2 rounded-lg border px-6 py-3 text-sm font-semibold transition"
             >
               <span>Sign In to Workspace</span>
             </Link>
