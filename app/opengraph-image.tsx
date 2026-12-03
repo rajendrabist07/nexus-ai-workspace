@@ -2,7 +2,8 @@ import { ImageResponse } from "next/og";
 
 export const runtime = "edge";
 
-export const alt = "Nexus AI Workspace — Unified AI Collaborative Operating System";
+export const alt =
+  "Nexus AI Workspace — Tenant-Isolated AI Collaborative Operating Ledger";
 export const size = {
   width: 1200,
   height: 630,
@@ -19,38 +20,66 @@ export default function OpenGraphImage() {
           display: "flex",
           flexDirection: "column",
           justifyContent: "space-between",
-          backgroundColor: "#09090b",
+          backgroundColor: "#0b0c0e",
           backgroundImage:
-            "radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.22), transparent 45%), radial-gradient(circle at 80% 80%, rgba(14, 165, 233, 0.18), transparent 45%)",
+            "linear-gradient(to right, rgba(38, 42, 50, 0.45) 1px, transparent 1px), linear-gradient(to bottom, rgba(38, 42, 50, 0.45) 1px, transparent 1px)",
+          backgroundSize: "40px 40px",
           padding: "64px 72px",
-          color: "#fafafa",
+          color: "#f2f3f5",
           fontFamily: "sans-serif",
+          border: "1px solid #262a32",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "18px" }}>
-          <div
-            style={{
-              width: "56px",
-              height: "56px",
-              borderRadius: "14px",
-              backgroundColor: "#18181b",
-              border: "2px solid #6366f1",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontSize: "28px",
-              fontWeight: 700,
-              color: "#818cf8",
-            }}
+          <svg
+            width="52"
+            height="52"
+            viewBox="0 0 64 64"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
           >
-            N
-          </div>
+            <rect
+              width="64"
+              height="64"
+              rx="12"
+              fill="#121417"
+              stroke="#262a32"
+              strokeWidth="2"
+            />
+            <rect
+              x="10"
+              y="16"
+              width="16"
+              height="32"
+              rx="3"
+              stroke="#F2F3F5"
+              strokeWidth="4"
+            />
+            <rect
+              x="38"
+              y="16"
+              width="16"
+              height="32"
+              rx="3"
+              stroke="#F2F3F5"
+              strokeWidth="4"
+            />
+            <line
+              x1="26"
+              y1="32"
+              x2="38"
+              y2="32"
+              stroke="#F59E0B"
+              strokeWidth="4"
+            />
+            <rect x="29" y="27" width="6" height="10" rx="1" fill="#F59E0B" />
+          </svg>
           <span
             style={{
               fontSize: "26px",
               fontWeight: 600,
               letterSpacing: "-0.02em",
-              color: "#e4e4e7",
+              color: "#f2f3f5",
             }}
           >
             Nexus AI Workspace
@@ -60,25 +89,25 @@ export default function OpenGraphImage() {
         <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
           <div
             style={{
-              fontSize: "64px",
+              fontSize: "62px",
               fontWeight: 700,
               lineHeight: 1.08,
               letterSpacing: "-0.03em",
               maxWidth: "960px",
             }}
           >
-            One AI Operating System for Docs, Tasks, and Workflows.
+            Docs, Tasks, and AI Workflows on One Tenant Ledger.
           </div>
           <div
             style={{
-              fontSize: "26px",
-              color: "#a1a1aa",
+              fontSize: "25px",
+              color: "#9ca3af",
               maxWidth: "820px",
               lineHeight: 1.4,
             }}
           >
-            Multi-tenant RBAC, context-aware AI copilot with citations, Kanban
-            orchestration, and usage metering.
+            Multi-tenant RBAC, atomic credit reservations, server-grounded RAG
+            citations, and deterministic streaming.
           </div>
         </div>
 
@@ -87,16 +116,17 @@ export default function OpenGraphImage() {
             display: "flex",
             gap: "24px",
             fontSize: "20px",
-            color: "#818cf8",
+            color: "#f59e0b",
+            fontFamily: "monospace",
           }}
         >
-          <span>Smart Docs</span>
-          <span>•</span>
-          <span>AI Copilot (RAG)</span>
-          <span>•</span>
-          <span>Task Orchestrator</span>
-          <span>•</span>
-          <span>Workflow Studio</span>
+          <span>RBAC BOUNDARY</span>
+          <span style={{ color: "#4b5563" }}>|</span>
+          <span>ATOMIC LEDGER</span>
+          <span style={{ color: "#4b5563" }}>|</span>
+          <span>GROUNDED RAG</span>
+          <span style={{ color: "#4b5563" }}>|</span>
+          <span>WORKFLOW STUDIO</span>
         </div>
       </div>
     ),
