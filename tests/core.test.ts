@@ -18,6 +18,7 @@ import {
 } from "../lib/ai/prompts";
 import { parseWorkflowSteps } from "../lib/validations/workflow";
 import { generateAiCompletion } from "../lib/ai/providers";
+import { computeLineDiff } from "../lib/diff";
 
 describe("RBAC Permissions Matrix", () => {
   it("enforces role hierarchy OWNER > ADMIN > MEMBER > VIEWER", () => {
@@ -257,5 +258,15 @@ describe("AI Engine & Task Orchestration", () => {
     );
     expect(steps.length).toBe(2);
     expect(steps[0].title).toBe("Step A");
+  });
+
+  it("computes line-by-line diff for Smart Docs version preview", () => {
+    const diff = computeLineDiff("line 1\nline 2", "line 1\nline 2 updated\nline 3");
+    expect(diff).toEqual([
+      { type: "same", text: "line 1" },
+      { type: "removed", text: "line 2" },
+      { type: "added", text: "line 2 updated" },
+      { type: "added", text: "line 3" },
+    ]);
   });
 });

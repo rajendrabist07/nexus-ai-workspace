@@ -36,6 +36,8 @@ export default async function DocumentsPage() {
     publicSlug: d.publicSlug,
   }));
 
+  const canEdit = active.memberships[0]?.role !== "VIEWER";
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <div>
@@ -46,7 +48,11 @@ export default async function DocumentsPage() {
         </p>
       </div>
 
-      <SmartDocsEditor workspaceId={active.id} initialDocs={serializedDocs} />
+      <SmartDocsEditor
+        workspaceId={active.id}
+        initialDocs={serializedDocs}
+        canEdit={canEdit}
+      />
     </div>
   );
 }

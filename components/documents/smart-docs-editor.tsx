@@ -30,6 +30,7 @@ import {
   updateDocumentAction,
 } from "@/actions/document";
 import { apiConfig } from "@/config/api";
+import { computeLineDiff } from "@/lib/diff";
 import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
 
 interface DocItem {
@@ -52,6 +53,7 @@ interface DocVersionItem {
 interface SmartDocsEditorProps {
   workspaceId: string;
   initialDocs: DocItem[];
+  canEdit?: boolean;
 }
 
 const LANGUAGES = ["Spanish", "Nepali", "French", "German", "Japanese"] as const;
@@ -59,6 +61,7 @@ const LANGUAGES = ["Spanish", "Nepali", "French", "German", "Japanese"] as const
 export function SmartDocsEditor({
   workspaceId,
   initialDocs,
+  canEdit = true,
 }: SmartDocsEditorProps) {
   const router = useRouter();
   const [docs, setDocs] = useState<DocItem[]>(initialDocs);
@@ -82,10 +85,19 @@ export function SmartDocsEditor({
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [versions, setVersions] = useState<DocVersionItem[]>([]);
+  const [previewVersionId, setPreviewVersionId] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const wordCount = content.trim() ? content.trim().split(/\s+/).length : 0;
+  const charCount = content.length;
+  const previewVersion =
+    versions.find((v) => v.id === previewVersionId) ?? versions[0] ?? null;
+  const diffLines = previewVersion
+    ? computeLineDiff(previewVersion.content, content)
+    : [];
 
   function selectDoc(doc: DocItem) {
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
@@ -102,6 +114,22 @@ export function SmartDocsEditor({
       if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (!canEdit || !selected) return;
+        if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+        void persistChanges(selected.id, title, content).then(() => {
+          toast.success("Document saved");
+        });
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canEdit, selected?.id, title, content]);
 
   async function persistChanges(docId: string, nextTitle: string, nextContent: string) {
     setSaveState("saving");
@@ -279,8 +307,8 @@ export function SmartDocsEditor({
         <button
           type="button"
           onClick={handleCreateDoc}
-          disabled={saveState === "saving"}
-          className="bg-primary text-primary-foreground flex w-full items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition hover:opacity-90"
+          disabled={!canEdit || saveState === "saving"}
+          className="bg-brand text-brand-foreground flex w-full items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-50"
         >
           <Plus className="h-4 w-4" />
           <span>New Smart Doc</span>
@@ -297,7 +325,7 @@ export function SmartDocsEditor({
                 key={doc.id}
                 className={`group flex items-center justify-between rounded-lg px-3 py-2 text-xs transition ${
                   doc.id === selectedId
-                    ? "bg-indigo-500/15 text-indigo-400"
+                    ? "bg-secondary text-brand border-border border"
                     : "hover:bg-accent text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -313,14 +341,16 @@ export function SmartDocsEditor({
                   )}
                   <span className="truncate font-medium">{doc.title}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDelete(doc.id)}
-                  aria-label={`Delete ${doc.title}`}
-                  className="opacity-70 transition group-hover:opacity-100 hover:text-red-400"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete(doc.id)}
+                    aria-label={`Delete ${doc.title}`}
+                    className="opacity-70 transition group-hover:opacity-100 hover:text-destructive"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             ))
           )}
@@ -341,25 +371,35 @@ export function SmartDocsEditor({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <input
                 value={title}
+                readOnly={!canEdit}
                 onChange={(e) => {
+                  if (!canEdit) return;
                   const next = e.target.value;
                   setTitle(next);
                   scheduleAutosave(selected.id, next, content);
                 }}
                 aria-label="Document title"
-                className="min-w-0 flex-1 bg-transparent text-xl font-bold outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
+                className="min-w-0 flex-1 bg-transparent text-xl font-bold outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] rounded"
               />
               <div className="flex flex-wrap items-center gap-2">
+                {!canEdit && (
+                  <span className="border-border bg-secondary text-muted-foreground rounded-md border px-2 py-0.5 font-mono text-[11px]">
+                    Read-only
+                  </span>
+                )}
+                <span className="text-muted-foreground font-mono text-xs tabular-nums">
+                  {wordCount} words • {charCount} chars
+                </span>
                 <span className="text-muted-foreground font-mono text-xs">
                   {saveState === "saving" && "Saving..."}
                   {saveState === "saved" && (
-                    <span className="inline-flex items-center gap-1 text-emerald-400">
+                    <span className="text-success inline-flex items-center gap-1">
                       <Check className="h-3 w-3" /> Saved (v{selected.version})
                     </span>
                   )}
                   {saveState === "unsaved" && "Unsaved changes"}
                   {saveState === "error" && (
-                    <span className="text-red-400">Save error</span>
+                    <span className="text-destructive">Save error</span>
                   )}
                 </span>
 
@@ -403,8 +443,9 @@ export function SmartDocsEditor({
                 <button
                   type="button"
                   onClick={() => void handleSaveNow()}
-                  disabled={saveState === "saving"}
-                  className="bg-primary text-primary-foreground inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition hover:opacity-90"
+                  disabled={!canEdit || saveState === "saving"}
+                  title="Save (Cmd/Ctrl+S)"
+                  className="bg-brand text-brand-foreground inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition hover:opacity-90 disabled:opacity-50"
                 >
                   {saveState === "saving" ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -513,33 +554,100 @@ export function SmartDocsEditor({
                     No previous snapshots recorded yet.
                   </p>
                 ) : (
-                  <div className="max-h-52 space-y-2 overflow-y-auto">
-                    {versions.map((v) => (
-                      <div
-                        key={v.id}
-                        className="border-border bg-background flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="font-semibold">
-                            v{v.version} — {v.title}
-                          </p>
-                          <p className="text-muted-foreground truncate text-[11px]">
-                            {v.content.slice(0, 100)}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={restoringId === v.id}
-                          onClick={() => void handleRestoreVersion(v.id)}
-                          className="border-border hover:bg-accent inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium"
+                  <div className="space-y-3">
+                    <div className="max-h-44 space-y-2 overflow-y-auto">
+                      {versions.map((v) => (
+                        <div
+                          key={v.id}
+                          className={`bg-background flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs ${
+                            previewVersion?.id === v.id
+                              ? "border-brand"
+                              : "border-border"
+                          }`}
                         >
-                          <RotateCcw className="h-3 w-3" />
-                          <span>
-                            {restoringId === v.id ? "Restoring..." : "Restore"}
+                          <button
+                            type="button"
+                            onClick={() => setPreviewVersionId(v.id)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <p className="font-semibold">
+                              v{v.version} — {v.title}
+                            </p>
+                            <p className="text-muted-foreground truncate text-[11px]">
+                              {v.content.slice(0, 100)}
+                            </p>
+                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              disabled={restoringId === v.id}
+                              onClick={() => void handleRestoreVersion(v.id)}
+                              className="border-border hover:bg-accent inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>
+                                {restoringId === v.id ? "Restoring..." : "Restore (new v)"}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    {previewVersion && (
+                      <div className="border-border bg-background rounded-lg border p-3">
+                        <div className="mb-2 flex items-center justify-between font-mono text-[11px]">
+                          <span className="text-muted-foreground">
+                            Diff: v{previewVersion.version} -&gt; Current
                           </span>
-                        </button>
+                          <span className="text-muted-foreground">
+                            Restoring creates a new version
+                          </span>
+                        </div>
+                        <div className="grid max-h-48 grid-cols-1 gap-2 overflow-y-auto font-mono text-[11px] md:grid-cols-2">
+                          <div className="border-border bg-secondary/40 rounded border p-2">
+                            <p className="text-muted-foreground mb-1 text-[10px] font-semibold uppercase">
+                              Snapshot v{previewVersion.version}
+                            </p>
+                            {diffLines
+                              .filter((l) => l.type !== "added")
+                              .map((l, idx) => (
+                                <div
+                                  key={`old-${idx}`}
+                                  className={
+                                    l.type === "removed"
+                                      ? "bg-destructive/15 text-destructive px-1"
+                                      : "text-muted-foreground px-1"
+                                  }
+                                >
+                                  {l.type === "removed" ? "- " : "  "}
+                                  {l.text || " "}
+                                </div>
+                              ))}
+                          </div>
+                          <div className="border-border bg-secondary/40 rounded border p-2">
+                            <p className="text-muted-foreground mb-1 text-[10px] font-semibold uppercase">
+                              Current Draft
+                            </p>
+                            {diffLines
+                              .filter((l) => l.type !== "removed")
+                              .map((l, idx) => (
+                                <div
+                                  key={`new-${idx}`}
+                                  className={
+                                    l.type === "added"
+                                      ? "bg-success/15 text-success px-1"
+                                      : "text-foreground px-1"
+                                  }
+                                >
+                                  {l.type === "added" ? "+ " : "  "}
+                                  {l.text || " "}
+                                </div>
+                              ))}
+                          </div>
+                        </div>
                       </div>
-                    ))}
+                    )}
                   </div>
                 )}
               </div>
@@ -555,7 +663,9 @@ export function SmartDocsEditor({
               {viewMode !== "preview" && (
                 <textarea
                   value={content}
+                  readOnly={!canEdit}
                   onChange={(e) => {
+                    if (!canEdit) return;
                     const next = e.target.value;
                     setContent(next);
                     scheduleAutosave(selected.id, title, next);
