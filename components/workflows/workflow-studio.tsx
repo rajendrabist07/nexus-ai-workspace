@@ -3,8 +3,11 @@
 import { FormEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
+  Copy,
   Globe,
   Loader2,
   Lock,
@@ -13,6 +16,7 @@ import {
   Square,
   Trash2,
   Workflow,
+  X,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -51,6 +55,7 @@ interface LiveStepState {
   output?: string;
   engineLabel?: string;
   tokens?: number;
+  durationMs?: number;
 }
 
 export function WorkflowStudio({
@@ -70,6 +75,9 @@ export function WorkflowStudio({
   const [finalOutput, setFinalOutput] = useState("");
   const [engineLabel, setEngineLabel] = useState("");
   const [running, setRunning] = useState(false);
+  const [expandedRun, setExpandedRun] = useState<WorkflowRunItem | null>(null);
+  const [loadingRunId, setLoadingRunId] = useState<string | null>(null);
+  const [copiedStepIdx, setCopiedStepIdx] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const [name, setName] = useState("");
@@ -136,6 +144,39 @@ export function WorkflowStudio({
     } finally {
       setCreating(false);
     }
+  }
+
+  async function openRunDrawer(runId: string) {
+    if (expandedRun?.id === runId) {
+      setExpandedRun(null);
+      return;
+    }
+    setLoadingRunId(runId);
+    try {
+      const res = await fetch(
+        `/api/workflows/run?workspaceId=${encodeURIComponent(workspaceId)}&runId=${encodeURIComponent(runId)}`,
+      );
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: WorkflowRunItem;
+        message?: string;
+      };
+      if (!res.ok || !json.success || !json.data) {
+        toast.error(json.message ?? "Failed to load workflow run details");
+        return;
+      }
+      setExpandedRun(json.data);
+    } catch {
+      toast.error("Failed to load workflow run details");
+    } finally {
+      setLoadingRunId(null);
+    }
+  }
+
+  async function copyStepOutput(idx: number, text: string) {
+    await navigator.clipboard.writeText(text);
+    setCopiedStepIdx(idx);
+    setTimeout(() => setCopiedStepIdx(null), 1500);
   }
 
   function stopRun() {
@@ -547,37 +588,160 @@ export function WorkflowStudio({
                   Recent Run History
                 </h3>
                 <div className="space-y-2">
-                  {selected.runs.map((run) => (
-                    <div
-                      key={run.id}
-                      className="border-border bg-secondary/20 flex items-center justify-between rounded-lg border px-3 py-2 text-xs"
-                    >
-                      <div className="min-w-0 flex-1 pr-3">
-                        <p className="truncate font-medium">{run.input}</p>
-                        {run.errorMessage && (
-                          <p className="text-red-400 text-[11px]">
-                            {run.errorMessage}
-                          </p>
+                  {selected.runs.map((run) => {
+                    const isOpen = expandedRun?.id === run.id;
+                    let parsedSteps: Array<{
+                      stepIndex: number;
+                      title: string;
+                      status: string;
+                      output: string;
+                      tokens?: number;
+                      durationMs?: number;
+                    }> = [];
+                    if (isOpen && expandedRun) {
+                      try {
+                        const raw = JSON.parse(expandedRun.outputsJson) as unknown;
+                        if (Array.isArray(raw)) parsedSteps = raw;
+                      } catch {
+                        parsedSteps = [];
+                      }
+                    }
+
+                    return (
+                      <div
+                        key={run.id}
+                        className="border-border bg-secondary/20 rounded-lg border"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void openRunDrawer(run.id)}
+                          aria-expanded={isOpen}
+                          className="hover:bg-accent/50 flex w-full items-center justify-between px-3 py-2.5 text-left text-xs transition"
+                        >
+                          <div className="min-w-0 flex-1 pr-3">
+                            <p className="truncate font-medium">{run.input}</p>
+                            {run.errorMessage && (
+                              <p className="text-destructive text-[11px]">
+                                {run.errorMessage}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums">
+                            {loadingRunId === run.id && (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            )}
+                            <span
+                              className={
+                                run.status === "COMPLETED"
+                                  ? "text-success"
+                                  : run.status === "FAILED"
+                                    ? "text-destructive"
+                                    : "text-warn"
+                              }
+                            >
+                              {run.status}
+                            </span>
+                            <span className="text-muted-foreground">
+                              {run.creditsUsed} cr
+                            </span>
+                            <ChevronDown
+                              className={`h-3.5 w-3.5 transition-transform ${
+                                isOpen ? "rotate-180" : ""
+                              }`}
+                            />
+                          </div>
+                        </button>
+
+                        {isOpen && expandedRun && (
+                          <div className="border-border bg-background space-y-3 border-t p-3 text-xs">
+                            <div className="flex items-center justify-between">
+                              <span className="text-muted-foreground font-mono text-[11px]">
+                                Run {expandedRun.id} • {expandedRun.creditsUsed} credits
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedRun(null)}
+                                aria-label="Close run details"
+                                className="hover:bg-accent rounded p-1"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            <div className="border-border bg-secondary/40 rounded-md border p-2.5">
+                              <p className="text-muted-foreground mb-1 text-[10px] font-semibold uppercase">
+                                Initial Input
+                              </p>
+                              <pre className="max-h-28 overflow-auto font-mono text-[11px] whitespace-pre-wrap">
+                                {expandedRun.input}
+                              </pre>
+                            </div>
+
+                            {parsedSteps.length === 0 ? (
+                              <p className="text-muted-foreground text-[11px]">
+                                No step outputs recorded for this run.
+                              </p>
+                            ) : (
+                              <div className="space-y-2">
+                                {parsedSteps.map((step) => (
+                                  <div
+                                    key={step.stepIndex}
+                                    className="border-border bg-secondary/30 rounded-md border p-2.5"
+                                  >
+                                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                                      <span className="font-semibold">
+                                        Step {step.stepIndex + 1}: {step.title}
+                                      </span>
+                                      <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums">
+                                        <span className="text-success">
+                                          {step.status}
+                                        </span>
+                                        {typeof step.durationMs === "number" && (
+                                          <span className="text-muted-foreground">
+                                            {step.durationMs}ms
+                                          </span>
+                                        )}
+                                        {typeof step.tokens === "number" && (
+                                          <span className="text-muted-foreground">
+                                            {step.tokens} tok
+                                          </span>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void copyStepOutput(
+                                              step.stepIndex,
+                                              step.output,
+                                            )
+                                          }
+                                          className="border-border hover:bg-accent inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px]"
+                                        >
+                                          {copiedStepIdx === step.stepIndex ? (
+                                            <>
+                                              <Check className="text-success h-2.5 w-2.5" />
+                                              <span>Copied</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Copy className="h-2.5 w-2.5" />
+                                              <span>Copy</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      </div>
+                                    </div>
+                                    <pre className="bg-background border-border max-h-48 overflow-auto rounded border p-2 font-mono text-[11px] whitespace-pre-wrap">
+                                      {step.output}
+                                    </pre>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
-                      <div className="flex shrink-0 items-center gap-2 font-mono text-[10px]">
-                        <span
-                          className={
-                            run.status === "COMPLETED"
-                              ? "text-emerald-400"
-                              : run.status === "FAILED"
-                                ? "text-red-400"
-                                : "text-amber-400"
-                          }
-                        >
-                          {run.status}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {run.creditsUsed} cr
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
