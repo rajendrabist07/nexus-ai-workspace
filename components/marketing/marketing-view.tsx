@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, Minus, ShieldCheck } from "lucide-react";
 import { siteConfig } from "@/config/site";
 import { marketingNav } from "@/config/navigation";
 import { BrandLogo } from "@/components/shared/brand-logo";
@@ -9,6 +9,501 @@ import {
   InteractivePlayground,
   PricingSection,
 } from "@/components/marketing/interactive-demo";
+
+const COMPARISON_ROWS = [
+  {
+    capability: "Shared tenant & RBAC boundary",
+    fragmented: "Separate auth, roles, and seats across 3+ apps",
+    nexus: "Single Membership + requireWorkspaceRole() gate",
+  },
+  {
+    capability: "AI context grounding",
+    fragmented: "Manual copy-paste into external chat tabs",
+    nexus: "Server-fetched @doc / @task IDs in <workspace_context>",
+  },
+  {
+    capability: "AI cost & quota enforcement",
+    fragmented: "Per-seat flat fees with opaque rate limits",
+    nexus: "Atomic reserveCredits() ledger + UsageLog audit trail",
+  },
+  {
+    capability: "Execution to deliverables",
+    fragmented: "Chat output stays trapped in thread history",
+    nexus: "Goal breakdown -> Kanban tasks & Smart Doc versions",
+  },
+] as const;
+
+function ArchitectureDiagrams() {
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      {/* Diagram 1: Tenant Isolation */}
+      <div className="bg-card border-border flex flex-col justify-between rounded-xl border p-5">
+        <div>
+          <div className="flex items-center justify-between">
+            <span className="text-brand font-mono text-[11px] font-semibold uppercase">
+              01 / Tenant Isolation
+            </span>
+            <span className="border-border bg-secondary rounded border px-1.5 py-0.5 font-mono text-[10px]">
+              tests/security.integration.test.ts
+            </span>
+          </div>
+          <h3 className="mt-2 text-sm font-semibold">
+            Composite Boundary Enforcement
+          </h3>
+        </div>
+
+        <svg
+          viewBox="0 0 320 230"
+          className="mt-4 w-full"
+          role="img"
+          aria-label="Tenant isolation flow from request to composite workspaceId query"
+        >
+          <rect
+            x="16"
+            y="8"
+            width="288"
+            height="42"
+            rx="6"
+            className="fill-secondary stroke-border"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="26"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            Request + Session
+          </text>
+          <text
+            x="160"
+            y="41"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[9px]"
+          >
+            lib/auth-session.ts :: getCurrentUser()
+          </text>
+
+          <line
+            x1="160"
+            y1="50"
+            x2="160"
+            y2="68"
+            className="stroke-brand"
+            strokeWidth="1.5"
+          />
+
+          <rect
+            x="16"
+            y="68"
+            width="288"
+            height="44"
+            rx="6"
+            className="fill-secondary stroke-brand"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="86"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            RBAC Gate (OWNER &gt; ADMIN &gt; MEMBER &gt; VIEWER)
+          </text>
+          <text
+            x="160"
+            y="102"
+            textAnchor="middle"
+            className="fill-brand font-mono text-[9px]"
+          >
+            services/authz.service.ts :: requireWorkspaceRole()
+          </text>
+
+          <line
+            x1="160"
+            y1="112"
+            x2="160"
+            y2="130"
+            className="stroke-brand"
+            strokeWidth="1.5"
+          />
+
+          <rect
+            x="16"
+            y="130"
+            width="288"
+            height="44"
+            rx="6"
+            className="fill-secondary stroke-border"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="148"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            Scoped Query {"{ id, workspaceId }"}
+          </text>
+          <text
+            x="160"
+            y="164"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[9px]"
+          >
+            services/document.service.ts :: updateDocument()
+          </text>
+
+          <line
+            x1="160"
+            y1="174"
+            x2="160"
+            y2="190"
+            className="stroke-border"
+            strokeWidth="1.5"
+          />
+
+          <rect
+            x="56"
+            y="190"
+            width="208"
+            height="30"
+            rx="6"
+            className="fill-background stroke-border"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="209"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[9.5px]"
+          >
+            Cross-tenant / VIEWER -&gt; 403 / 404
+          </text>
+        </svg>
+      </div>
+
+      {/* Diagram 2: Atomic Credit Ledger */}
+      <div className="bg-card border-border flex flex-col justify-between rounded-xl border p-5">
+        <div>
+          <div className="flex items-center justify-between">
+            <span className="text-brand font-mono text-[11px] font-semibold uppercase">
+              02 / Atomic Credit Ledger
+            </span>
+            <span className="border-border bg-secondary rounded border px-1.5 py-0.5 font-mono text-[10px]">
+              tests/security.integration.test.ts
+            </span>
+          </div>
+          <h3 className="mt-2 text-sm font-semibold">
+            Zero-Overdraft Reservation &amp; Refund
+          </h3>
+        </div>
+
+        <svg
+          viewBox="0 0 320 230"
+          className="mt-4 w-full"
+          role="img"
+          aria-label="Atomic credit reservation, AI stream, and idempotent refund flow"
+        >
+          <rect
+            x="16"
+            y="8"
+            width="288"
+            height="44"
+            rx="6"
+            className="fill-secondary stroke-brand"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="26"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            Conditional SQL UPDATE + RESERVED Row
+          </text>
+          <text
+            x="160"
+            y="42"
+            textAnchor="middle"
+            className="fill-brand font-mono text-[9px]"
+          >
+            services/billing.service.ts :: reserveCredits()
+          </text>
+
+          <line
+            x1="160"
+            y1="52"
+            x2="160"
+            y2="72"
+            className="stroke-brand"
+            strokeWidth="1.5"
+          />
+
+          <rect
+            x="16"
+            y="72"
+            width="288"
+            height="42"
+            rx="6"
+            className="fill-secondary stroke-border"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="90"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            NDJSON Stream Execution
+          </text>
+          <text
+            x="160"
+            y="105"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[9px]"
+          >
+            app/api/ai/chat/route.ts :: POST()
+          </text>
+
+          <line
+            x1="96"
+            y1="114"
+            x2="84"
+            y2="136"
+            className="stroke-success"
+            strokeWidth="1.5"
+          />
+          <line
+            x1="224"
+            y1="114"
+            x2="236"
+            y2="136"
+            className="stroke-destructive"
+            strokeWidth="1.5"
+          />
+
+          <rect
+            x="16"
+            y="136"
+            width="136"
+            height="44"
+            rx="6"
+            className="fill-secondary stroke-success"
+            strokeWidth="1.2"
+          />
+          <text
+            x="84"
+            y="154"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            COMPLETED
+          </text>
+          <text
+            x="84"
+            y="169"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[8.5px]"
+          >
+            finalizeCredits()
+          </text>
+
+          <rect
+            x="168"
+            y="136"
+            width="136"
+            height="44"
+            rx="6"
+            className="fill-secondary stroke-destructive"
+            strokeWidth="1.2"
+          />
+          <text
+            x="236"
+            y="154"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            REFUNDED
+          </text>
+          <text
+            x="236"
+            y="169"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[8.5px]"
+          >
+            refundCredits()
+          </text>
+
+          <rect
+            x="32"
+            y="192"
+            width="256"
+            height="28"
+            rx="6"
+            className="fill-background stroke-border"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="210"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[9.5px]"
+          >
+            UsageLog immutable audit row (idempotent)
+          </text>
+        </svg>
+      </div>
+
+      {/* Diagram 3: Grounded RAG */}
+      <div className="bg-card border-border flex flex-col justify-between rounded-xl border p-5">
+        <div>
+          <div className="flex items-center justify-between">
+            <span className="text-brand font-mono text-[11px] font-semibold uppercase">
+              03 / Grounded RAG
+            </span>
+            <span className="border-border bg-secondary rounded border px-1.5 py-0.5 font-mono text-[10px]">
+              tests/core.test.ts
+            </span>
+          </div>
+          <h3 className="mt-2 text-sm font-semibold">
+            Server-Fetched Untrusted Context
+          </h3>
+        </div>
+
+        <svg
+          viewBox="0 0 320 230"
+          className="mt-4 w-full"
+          role="img"
+          aria-label="Grounded RAG flow from client IDs to server-fetched delimited context and NDJSON citations"
+        >
+          <rect
+            x="16"
+            y="8"
+            width="288"
+            height="42"
+            rx="6"
+            className="fill-secondary stroke-border"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="26"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            Client Sends Mention IDs Only
+          </text>
+          <text
+            x="160"
+            y="41"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[9px]"
+          >
+            lib/validations/ai.ts :: aiChatRequestSchema
+          </text>
+
+          <line
+            x1="160"
+            y1="50"
+            x2="160"
+            y2="68"
+            className="stroke-brand"
+            strokeWidth="1.5"
+          />
+
+          <rect
+            x="16"
+            y="68"
+            width="288"
+            height="44"
+            rx="6"
+            className="fill-secondary stroke-border"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="86"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            Workspace-Scoped Prisma Fetch
+          </text>
+          <text
+            x="160"
+            y="102"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[9px]"
+          >
+            app/api/ai/chat/route.ts :: findFirst()
+          </text>
+
+          <line
+            x1="160"
+            y1="112"
+            x2="160"
+            y2="130"
+            className="stroke-brand"
+            strokeWidth="1.5"
+          />
+
+          <rect
+            x="16"
+            y="130"
+            width="288"
+            height="44"
+            rx="6"
+            className="fill-secondary stroke-brand"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="148"
+            textAnchor="middle"
+            className="fill-foreground font-mono text-[10px] font-semibold"
+          >
+            Delimited &lt;workspace_context&gt; Boundary
+          </text>
+          <text
+            x="160"
+            y="164"
+            textAnchor="middle"
+            className="fill-brand font-mono text-[9px]"
+          >
+            lib/ai/prompts.ts :: buildCopilotSystemPrompt()
+          </text>
+
+          <line
+            x1="160"
+            y1="174"
+            x2="160"
+            y2="190"
+            className="stroke-brand"
+            strokeWidth="1.5"
+          />
+
+          <rect
+            x="24"
+            y="190"
+            width="272"
+            height="30"
+            rx="6"
+            className="fill-background stroke-border"
+            strokeWidth="1.2"
+          />
+          <text
+            x="160"
+            y="209"
+            textAnchor="middle"
+            className="fill-muted-foreground font-mono text-[9.5px]"
+          >
+            NDJSON meta.citations + token stream
+          </text>
+        </svg>
+      </div>
+    </div>
+  );
+}
 
 export function MarketingView() {
   const jsonLd = {
@@ -33,7 +528,7 @@ export function MarketingView() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
 
-      <header className="border-border bg-background/80 sticky top-0 z-40 border-b backdrop-blur-md">
+      <header className="border-border bg-background/90 sticky top-0 z-40 border-b backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link href="/">
             <BrandLogo />
@@ -60,7 +555,7 @@ export function MarketingView() {
             </Link>
             <Link
               href="/register"
-              className="bg-brand text-brand-foreground rounded-lg px-3.5 py-2 text-xs font-semibold shadow-sm transition hover:opacity-90"
+              className="bg-brand text-brand-foreground rounded-lg px-3.5 py-2 text-xs font-semibold transition hover:opacity-90"
             >
               Get Started
             </Link>
@@ -70,7 +565,7 @@ export function MarketingView() {
 
       <main className="mx-auto max-w-6xl space-y-24 px-4 py-16 sm:px-6">
         <section className="bg-ledger-grid border-border bg-card/40 mx-auto flex max-w-4xl flex-col items-center rounded-xl border px-6 py-14 text-center sm:px-10">
-          <span className="border-border bg-secondary inline-flex items-center gap-2 rounded-md border px-3 py-1 font-mono text-xs font-medium text-brand">
+          <span className="border-border bg-secondary text-brand inline-flex items-center gap-2 rounded-md border px-3 py-1 font-mono text-xs font-medium">
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>Multi-Tenant RBAC • RAG Copilot • Credit Ledger</span>
           </span>
@@ -100,6 +595,68 @@ export function MarketingView() {
             >
               <span>Sign In to Workspace</span>
             </Link>
+          </div>
+        </section>
+
+        <section id="architecture" className="space-y-6">
+          <div className="text-center">
+            <h2 className="text-2xl font-bold tracking-tight">
+              60-Second Architecture Proof
+            </h2>
+            <p className="text-muted-foreground mt-1 text-sm">
+              Every diagram node maps directly to enforced server modules and
+              automated tests in this repository.
+            </p>
+          </div>
+          <ArchitectureDiagrams />
+        </section>
+
+        <section id="comparison" className="space-y-6">
+          <div className="text-center">
+            <h2 className="text-2xl font-bold tracking-tight">
+              Why Nexus vs. Fragmented Tools
+            </h2>
+            <p className="text-muted-foreground mt-1 text-sm">
+              A sober look at what changes when Docs, Tasks, and AI share one
+              PostgreSQL workspace boundary.
+            </p>
+          </div>
+
+          <div className="bg-card border-border overflow-x-auto rounded-xl border">
+            <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-border bg-secondary border-b">
+                  <th className="px-4 py-3 font-semibold">Mechanism</th>
+                  <th className="text-muted-foreground px-4 py-3 font-semibold">
+                    Juggling Docs + Tasks + Chat
+                  </th>
+                  <th className="text-brand px-4 py-3 font-semibold">
+                    Nexus Workspace Boundary
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-border divide-y">
+                {COMPARISON_ROWS.map((row) => (
+                  <tr key={row.capability}>
+                    <td className="px-4 py-3.5 font-medium">
+                      {row.capability}
+                    </td>
+                    <td className="text-muted-foreground px-4 py-3.5">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Minus className="h-3.5 w-3.5 shrink-0" />
+                        {row.fragmented}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                        <Check className="text-success h-3.5 w-3.5 shrink-0" />
+                        {row.nexus}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
 
