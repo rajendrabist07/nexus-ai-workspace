@@ -13,7 +13,7 @@ import {
 } from "@/services/billing.service";
 import { generateAiCompletion } from "@/lib/ai/providers";
 import type { WorkflowStepOutput } from "@/services/workflow.service";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimitWithPolicy } from "@/lib/rate-limit";
 import { apiConfig } from "@/config/api";
 import { MESSAGES } from "@/constants/messages";
 import { toErrorResponse } from "@/lib/errors";
@@ -29,10 +29,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const userRate = checkRateLimit(
+    const userRate = await checkRateLimitWithPolicy(
       `ai:workflow:${user.id}`,
       apiConfig.rateLimit.aiRequestsPerMinute,
       60_000,
+      "open",
     );
     if (!userRate.allowed) {
       return NextResponse.json(
@@ -55,10 +56,11 @@ export async function POST(request: Request) {
     }
 
     const { workspaceId, workflowId, input } = parsed.data;
-    const wsRate = checkRateLimit(
+    const wsRate = await checkRateLimitWithPolicy(
       `ai:ws:${workspaceId}`,
       apiConfig.rateLimit.aiRequestsPerMinute * 2,
       60_000,
+      "open",
     );
     if (!wsRate.allowed) {
       return NextResponse.json(

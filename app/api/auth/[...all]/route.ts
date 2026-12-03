@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { toNextJsHandler } from "better-auth/next-js";
 import { auth } from "@/lib/auth/auth";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimitWithPolicy } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
 
 const handler = toNextJsHandler(auth);
@@ -21,7 +21,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const forwarded = request.headers.get("x-forwarded-for");
   const ip = forwarded?.split(",")[0]?.trim() || "local";
-  const rate = checkRateLimit(`auth:${ip}`, 15, 60_000);
+  const rate = await checkRateLimitWithPolicy(`auth:${ip}`, 15, 60_000, "closed");
 
   if (!rate.allowed) {
     return NextResponse.json(

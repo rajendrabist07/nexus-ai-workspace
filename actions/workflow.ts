@@ -9,7 +9,7 @@ import {
 } from "@/lib/validations/workflow";
 import { requireWorkspacePermission } from "@/services/authz.service";
 import { createWorkflow, executeWorkflow } from "@/services/workflow.service";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimitWithPolicy } from "@/lib/rate-limit";
 import { apiConfig } from "@/config/api";
 import { MESSAGES } from "@/constants/messages";
 import { toActionError } from "@/lib/errors";
@@ -65,15 +65,17 @@ export async function runWorkflowAction(input: {
     };
   }
 
-  const userRate = checkRateLimit(
+  const userRate = await checkRateLimitWithPolicy(
     `ai:workflow:${user.id}`,
     apiConfig.rateLimit.aiRequestsPerMinute,
     60_000,
+    "open",
   );
-  const wsRate = checkRateLimit(
+  const wsRate = await checkRateLimitWithPolicy(
     `ai:ws:${parsed.data.workspaceId}`,
     apiConfig.rateLimit.aiRequestsPerMinute * 2,
     60_000,
+    "open",
   );
   if (!userRate.allowed || !wsRate.allowed) {
     return { success: false, error: MESSAGES.AI.RATE_LIMITED };

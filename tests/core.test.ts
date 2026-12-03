@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { hasMinRole, hasPermission } from "../constants/roles";
-import { checkRateLimit, clearRateLimitStore } from "../lib/rate-limit";
+import {
+  checkRateLimit,
+  checkRateLimitWithPolicy,
+  clearRateLimitStore,
+  InMemoryRateLimiter,
+  type RateLimiter,
+} from "../lib/rate-limit";
 import { createWorkspaceSchema } from "../lib/validations/workspace";
 import { aiChatRequestSchema } from "../lib/validations/ai";
 import { breakdownGoalSchema } from "../lib/validations/task";
@@ -76,6 +82,54 @@ describe("Rate Limiter", () => {
     const third = checkRateLimit(key, 2, 60_000);
     expect(third.allowed).toBe(false);
     expect(third.remaining).toBe(0);
+  });
+
+  it("supports RateLimiter interface: allow, block, window reset, and remote failure policy", async () => {
+    const limiter = new InMemoryRateLimiter();
+    const first = await limiter.check("adapter:k1", 2, 15);
+    expect(first.allowed).toBe(true);
+    expect(first.remaining).toBe(1);
+
+    const second = await limiter.check("adapter:k1", 2, 15);
+    expect(second.allowed).toBe(true);
+    expect(second.remaining).toBe(0);
+
+    const blocked = await limiter.check("adapter:k1", 2, 15);
+    expect(blocked.allowed).toBe(false);
+
+    // Wait for window reset
+    await new Promise((r) => setTimeout(r, 25));
+    const afterReset = await limiter.check("adapter:k1", 2, 15);
+    expect(afterReset.allowed).toBe(true);
+    expect(afterReset.remaining).toBe(1);
+
+    const failingAdapter: RateLimiter = {
+      async check() {
+        throw new Error("Redis connection timeout");
+      },
+    };
+
+    // Auth routes fail-closed
+    const closedResult = await checkRateLimitWithPolicy(
+      "auth:1.2.3.4",
+      15,
+      60_000,
+      "closed",
+      failingAdapter,
+    );
+    expect(closedResult.allowed).toBe(false);
+    expect(closedResult.remaining).toBe(0);
+
+    // AI routes fail-open
+    const openResult = await checkRateLimitWithPolicy(
+      "ai:user_1",
+      20,
+      60_000,
+      "open",
+      failingAdapter,
+    );
+    expect(openResult.allowed).toBe(true);
+    expect(openResult.remaining).toBe(20);
   });
 });
 

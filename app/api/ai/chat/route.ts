@@ -18,7 +18,7 @@ import {
   streamAiCompletion,
 } from "@/lib/ai/providers";
 import type { AiCitation } from "@/lib/ai/types";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimitWithPolicy } from "@/lib/rate-limit";
 import { apiConfig } from "@/config/api";
 import { MESSAGES } from "@/constants/messages";
 import { logger } from "@/lib/logger";
@@ -34,10 +34,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const userRate = checkRateLimit(
+    const userRate = await checkRateLimitWithPolicy(
       `ai:chat:${user.id}`,
       apiConfig.rateLimit.aiRequestsPerMinute,
       60_000,
+      "open",
     );
     if (!userRate.allowed) {
       return NextResponse.json(
@@ -60,10 +61,11 @@ export async function POST(request: Request) {
     }
 
     const { workspaceId, threadId, model, message, mentions } = parsed.data;
-    const wsRate = checkRateLimit(
+    const wsRate = await checkRateLimitWithPolicy(
       `ai:ws:${workspaceId}`,
       apiConfig.rateLimit.aiRequestsPerMinute * 2,
       60_000,
+      "open",
     );
     if (!wsRate.allowed) {
       return NextResponse.json(

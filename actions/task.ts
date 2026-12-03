@@ -21,7 +21,7 @@ import {
   previewGoalBreakdown,
   updateTask,
 } from "@/services/task.service";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimitWithPolicy } from "@/lib/rate-limit";
 import { apiConfig } from "@/config/api";
 import { MESSAGES } from "@/constants/messages";
 import { toActionError } from "@/lib/errors";
@@ -126,15 +126,17 @@ export async function previewGoalBreakdownAction(input: {
     };
   }
 
-  const userRate = checkRateLimit(
+  const userRate = await checkRateLimitWithPolicy(
     `ai:tasks:${user.id}`,
     apiConfig.rateLimit.aiRequestsPerMinute,
     60_000,
+    "open",
   );
-  const wsRate = checkRateLimit(
+  const wsRate = await checkRateLimitWithPolicy(
     `ai:ws:${parsed.data.workspaceId}`,
     apiConfig.rateLimit.aiRequestsPerMinute * 2,
     60_000,
+    "open",
   );
   if (!userRate.allowed || !wsRate.allowed) {
     return { success: false, error: MESSAGES.AI.RATE_LIMITED };
@@ -200,15 +202,17 @@ export async function breakdownGoalAction(input: {
     };
   }
 
-  const userRate = checkRateLimit(
+  const userRate = await checkRateLimitWithPolicy(
     `ai:tasks:${user.id}`,
     apiConfig.rateLimit.aiRequestsPerMinute,
     60_000,
+    "open",
   );
-  const wsRate = checkRateLimit(
+  const wsRate = await checkRateLimitWithPolicy(
     `ai:ws:${parsed.data.workspaceId}`,
     apiConfig.rateLimit.aiRequestsPerMinute * 2,
     60_000,
+    "open",
   );
   if (!userRate.allowed || !wsRate.allowed) {
     return { success: false, error: MESSAGES.AI.RATE_LIMITED };
