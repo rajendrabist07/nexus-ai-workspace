@@ -5,7 +5,8 @@ export async function seedDemoWorkspaceData(
   workspaceId: string,
   userId: string,
 ) {
-  await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(
+    async (tx) => {
     const doc1 = await tx.document.create({
       data: {
         workspaceId,
@@ -156,7 +157,9 @@ export async function seedDemoWorkspaceData(
         isShared: true,
       },
     });
-  });
+  },
+    { timeout: 20_000 },
+  );
 }
 
 export async function resetDemoWorkspaceData(
@@ -165,7 +168,8 @@ export async function resetDemoWorkspaceData(
 ) {
   await requireWorkspaceRole(userId, workspaceId, "OWNER");
 
-  await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(
+    async (tx) => {
     await tx.document.deleteMany({ where: { workspaceId } });
     await tx.task.deleteMany({ where: { workspaceId } });
     await tx.aiWorkflow.deleteMany({ where: { workspaceId } });
