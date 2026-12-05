@@ -21,10 +21,12 @@ import {
   Loader2,
   Paperclip,
   PanelLeftOpen,
+  Pencil,
   Plus,
   Send,
   Sparkles,
   Square,
+  Trash2,
   User,
   X,
 } from "lucide-react";
@@ -256,6 +258,39 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
     setThreadId(null);
     setInput("");
     isNearBottomRef.current = true;
+  }
+
+  async function renameThread(id: string, currentTitle: string) {
+    const nextTitle = window.prompt("Rename thread:", currentTitle)?.trim();
+    if (!nextTitle || nextTitle === currentTitle) return;
+    const res = await fetch("/api/ai/threads", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId, threadId: id, title: nextTitle }),
+    });
+    if (!res.ok) {
+      toast.error("Failed to rename thread");
+      return;
+    }
+    setThreads((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, title: nextTitle } : t)),
+    );
+  }
+
+  async function deleteThread(id: string) {
+    const res = await fetch("/api/ai/threads", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId, threadId: id }),
+    });
+    if (!res.ok) {
+      toast.error("Failed to delete thread");
+      return;
+    }
+    setThreads((prev) => prev.filter((t) => t.id !== id));
+    if (threadId === id) {
+      startNewChat();
+    }
   }
 
   async function selectThread(selectedThreadId: string) {
@@ -553,19 +588,39 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
               </p>
             ) : (
               threads.map((t) => (
-                <button
+                <div
                   key={t.id}
-                  type="button"
-                  disabled={loadingThread || streaming}
-                  onClick={() => void selectThread(t.id)}
-                  className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition ${
+                  className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs transition ${
                     threadId === t.id
-                      ? "bg-indigo-500/15 font-medium text-indigo-400"
+                      ? "bg-secondary text-brand border-border border font-medium"
                       : "hover:bg-accent"
                   }`}
                 >
-                  <span className="truncate">{t.title}</span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={loadingThread || streaming}
+                    onClick={() => void selectThread(t.id)}
+                    className="min-w-0 flex-1 truncate text-left"
+                  >
+                    {t.title}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void renameThread(t.id, t.title)}
+                    aria-label={`Rename thread ${t.title}`}
+                    className="text-muted-foreground hover:text-foreground shrink-0 opacity-70 group-hover:opacity-100"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void deleteThread(t.id)}
+                    aria-label={`Delete thread ${t.title}`}
+                    className="text-muted-foreground hover:text-destructive shrink-0 opacity-70 group-hover:opacity-100"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               ))
             )}
           </div>

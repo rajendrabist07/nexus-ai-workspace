@@ -6,6 +6,7 @@ import {
   getWorkspacesByUserId,
 } from "@/services/workspace.service";
 import { getBillingSummary } from "@/services/billing.service";
+import { isBillingEnabled } from "@/lib/entitlements";
 import { TeamBillingPanel } from "@/components/settings/team-billing-panel";
 import type { PlanTierId } from "@/constants/plans";
 
@@ -56,6 +57,7 @@ export default async function SettingsPage() {
         members={members}
         invites={invites}
         usageLogs={billing.logs}
+        billingEnabled={isBillingEnabled()}
       />
     </div>
   );

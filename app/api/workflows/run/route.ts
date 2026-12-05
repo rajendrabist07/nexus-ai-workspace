@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma/client";
+import { withWorkspaceContext } from "@/lib/prisma/tenant-dal";
 import {
   parseWorkflowSteps,
   runWorkflowSchema,
@@ -40,21 +41,24 @@ export async function GET(request: Request) {
       );
     }
 
-    await requireWorkspaceRole(user.id, workspaceId, "VIEWER");
-
-    const run = await prisma.workflowRun.findFirst({
-      where: { id: runId, workspaceId },
-      select: {
-        id: true,
-        workflowId: true,
-        status: true,
-        input: true,
-        outputsJson: true,
-        creditsUsed: true,
-        errorMessage: true,
-        createdAt: true,
-      },
-    });
+    const run = await withWorkspaceContext(
+      { userId: user.id, workspaceId, minRole: "VIEWER" },
+      (tx) =>
+        tx.workflowRun.findFirst({
+          where: { id: runId, workspaceId },
+          select: {
+            id: true,
+            workflowId: true,
+            status: true,
+            input: true,
+            outputsJson: true,
+            creditsUsed: true,
+            failedStepIndex: true,
+            errorMessage: true,
+            createdAt: true,
+          },
+        }),
+    );
 
     if (!run) {
       return NextResponse.json(
@@ -119,15 +123,17 @@ export async function POST(request: Request) {
       );
     }
 
-    await requireWorkspacePermission(user.id, workspaceId, "ai:execute");
-
-    const workflow = await prisma.aiWorkflow.findFirst({
-      where: {
-        id: workflowId,
-        workspaceId,
-        OR: [{ isShared: true }, { createdById: user.id }],
-      },
-    });
+    const workflow = await withWorkspaceContext(
+      { userId: user.id, workspaceId, permission: "ai:execute" },
+      (tx) =>
+        tx.aiWorkflow.findFirst({
+          where: {
+            id: workflowId,
+            workspaceId,
+            OR: [{ isShared: true }, { createdById: user.id }],
+          },
+        }),
+    );
     if (!workflow) {
       return NextResponse.json(
         { success: false, message: "Workflow not found" },
@@ -180,9 +186,11 @@ export async function POST(request: Request) {
         let currentContext = input;
         let totalTokens = 0;
         let lastEngineLabel = "Deterministic demo engine";
+        let currentStepIdx = 0;
 
         try {
           for (let i = 0; i < steps.length; i += 1) {
+            currentStepIdx = i;
             if (request.signal.aborted) {
               throw new Error("Workflow execution aborted");
             }
@@ -273,6 +281,7 @@ export async function POST(request: Request) {
               status: "FAILED",
               outputsJson: JSON.stringify(outputs),
               creditsUsed: 0,
+              failedStepIndex: currentStepIdx,
               errorMessage: message,
             },
           });

@@ -29,6 +29,7 @@ interface TeamBillingPanelProps {
     createdAt: Date | string;
     user: { name: string | null; email: string };
   }>;
+  billingEnabled?: boolean;
 }
 
 export function TeamBillingPanel({
@@ -40,6 +41,7 @@ export function TeamBillingPanel({
   members,
   invites,
   usageLogs,
+  billingEnabled = false,
 }: TeamBillingPanelProps) {
   const router = useRouter();
   const [inviteEmail, setInviteEmail] = useState("");
@@ -177,32 +179,44 @@ export function TeamBillingPanel({
         <div className="bg-card border-border space-y-4 rounded-xl border p-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <CreditCard className="h-4 w-4 text-indigo-400" />
+              <CreditCard className="text-brand h-4 w-4" />
               <h2 className="text-base font-semibold">AI Credit Metering</h2>
             </div>
-            <span className="font-mono text-xs font-semibold">
+            <span className="font-mono text-xs font-semibold tabular-nums">
               {creditsUsed} / {monthlyCredits} credits
             </span>
           </div>
+
+          {!billingEnabled && (
+            <div className="border-border bg-secondary/50 rounded-lg border px-3 py-2 text-xs">
+              <p className="font-medium">
+                Billing not enabled in this deployment
+              </p>
+              <p className="text-muted-foreground mt-0.5 text-[11px]">
+                No live Stripe checkout is configured. Workspace Owners may switch tiers below for demo evaluation.
+              </p>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {(Object.keys(PLAN_TIERS) as PlanTierId[]).map((key) => {
               const plan = PLAN_TIERS[key];
               const isCurrent = key === currentTier;
+              const isOwner = currentRole === "OWNER";
               return (
                 <div
                   key={key}
                   className={`flex flex-col justify-between rounded-xl border p-4 ${
                     isCurrent
-                      ? "border-indigo-500 bg-indigo-500/10"
-                      : "border-border bg-secondary/30"
+                      ? "border-brand bg-secondary/60"
+                      : "border-border bg-secondary/20"
                   }`}
                 >
                   <div>
                     <p className="text-xs font-semibold">{plan.name}</p>
-                    <p className="mt-1 text-xl font-bold">
+                    <p className="mt-1 font-mono text-xl font-bold tabular-nums">
                       ${plan.monthlyPriceUsd}
-                      <span className="text-muted-foreground text-[10px] font-normal">
+                      <span className="text-muted-foreground font-sans text-[10px] font-normal">
                         /mo
                       </span>
                     </p>
@@ -212,7 +226,7 @@ export function TeamBillingPanel({
                           key={f}
                           className="text-muted-foreground flex items-start gap-1 text-[10px]"
                         >
-                          <Check className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" />
+                          <Check className="text-success mt-0.5 h-3 w-3 shrink-0" />
                           <span>{f}</span>
                         </li>
                       ))}
@@ -221,15 +235,19 @@ export function TeamBillingPanel({
 
                   <button
                     type="button"
-                    disabled={isCurrent || upgrading === key}
+                    disabled={isCurrent || upgrading === key || !isOwner}
                     onClick={() => handleUpgrade(key)}
                     className="border-border bg-background hover:bg-accent mt-4 w-full rounded-lg border py-1.5 text-[11px] font-semibold disabled:opacity-50"
                   >
                     {isCurrent
                       ? "Current Plan"
-                      : upgrading === key
-                        ? "Updating..."
-                        : `Switch to ${plan.name}`}
+                      : !isOwner
+                        ? "Owner Only"
+                        : upgrading === key
+                          ? "Updating..."
+                          : billingEnabled
+                            ? `Switch to ${plan.name}`
+                            : `Demo: ${plan.name}`}
                   </button>
                 </div>
               );

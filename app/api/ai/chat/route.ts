@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma/client";
 import { aiChatRequestSchema } from "@/lib/validations/ai";
-import { requireWorkspacePermission } from "@/services/authz.service";
+import { withWorkspaceContext } from "@/lib/prisma/tenant-dal";
 import {
   finalizeCredits,
   refundCredits,
@@ -75,54 +75,59 @@ export async function POST(request: Request) {
       );
     }
 
-    await requireWorkspacePermission(user.id, workspaceId, "ai:execute");
-
-    const citations: AiCitation[] = [];
-    for (const mention of mentions) {
-      if (mention.type === "doc") {
-        const doc = await prisma.document.findFirst({
-          where: { id: mention.id, workspaceId, deletedAt: null },
-        });
-        if (doc) {
-          const sliceEnd = Math.min(400, doc.content.length);
-          citations.push({
-            type: "doc",
-            id: doc.id,
-            title: doc.title,
-            excerpt: doc.content.slice(0, sliceEnd),
-            snippetRange: `chars 0-${sliceEnd}`,
-          });
+    const { citations, activeThread } = await withWorkspaceContext(
+      { userId: user.id, workspaceId, permission: "ai:execute" },
+      async (tx) => {
+        const fetchedCitations: AiCitation[] = [];
+        for (const mention of mentions) {
+          if (mention.type === "doc") {
+            const doc = await tx.document.findFirst({
+              where: { id: mention.id, workspaceId, deletedAt: null },
+            });
+            if (doc) {
+              const sliceEnd = Math.min(400, doc.content.length);
+              fetchedCitations.push({
+                type: "doc",
+                id: doc.id,
+                title: doc.title,
+                excerpt: doc.content.slice(0, sliceEnd),
+                snippetRange: `chars 0-${sliceEnd}`,
+              });
+            }
+          } else if (mention.type === "task") {
+            const task = await tx.task.findFirst({
+              where: { id: mention.id, workspaceId },
+            });
+            if (task) {
+              const desc = task.description ?? "";
+              const excerpt = `${task.status} • ${task.priority} • ${desc.slice(0, 300)}`;
+              fetchedCitations.push({
+                type: "task",
+                id: task.id,
+                title: task.title,
+                excerpt,
+                snippetRange: `status:${task.status}`,
+              });
+            }
+          }
         }
-      } else if (mention.type === "task") {
-        const task = await prisma.task.findFirst({
-          where: { id: mention.id, workspaceId },
-        });
-        if (task) {
-          const desc = task.description ?? "";
-          const excerpt = `${task.status} • ${task.priority} • ${desc.slice(0, 300)}`;
-          citations.push({
-            type: "task",
-            id: task.id,
-            title: task.title,
-            excerpt,
-            snippetRange: `status:${task.status}`,
-          });
-        }
-      }
-    }
 
-    const activeThread = threadId
-      ? await prisma.aiThread.findFirst({
-          where: { id: threadId, workspaceId, userId: user.id },
-          include: {
-            messages: {
-              orderBy: { createdAt: "asc" },
-              take: 30,
-              select: { role: true, content: true },
-            },
-          },
-        })
-      : null;
+        const threadRow = threadId
+          ? await tx.aiThread.findFirst({
+              where: { id: threadId, workspaceId, userId: user.id },
+              include: {
+                messages: {
+                  orderBy: { createdAt: "asc" },
+                  take: 30,
+                  select: { role: true, content: true },
+                },
+              },
+            })
+          : null;
+
+        return { citations: fetchedCitations, activeThread: threadRow };
+      },
+    );
 
     const rawHistory = (activeThread?.messages ?? [])
       .filter((m) => m.role === "user" || m.role === "assistant")
