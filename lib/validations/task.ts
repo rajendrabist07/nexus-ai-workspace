@@ -31,6 +31,7 @@ export const updateTaskSchema = z.object({
   priority: taskPriorityEnum.optional(),
   estimatedHours: z.number().min(0.25).max(500).optional().nullable(),
   tags: z.string().max(200).optional(),
+  sortOrder: z.number().optional(),
 });
 
 export const breakdownGoalSchema = z.object({
@@ -47,6 +48,7 @@ export const deleteTaskSchema = z.object({
 export const commitOrchestratedTasksSchema = z.object({
   workspaceId: z.string().min(1),
   projectId: z.string().optional().nullable(),
+  sourceDocId: z.string().optional().nullable(),
   goal: z.string().trim().min(1).max(1000),
   tasks: z
     .array(
@@ -56,6 +58,7 @@ export const commitOrchestratedTasksSchema = z.object({
         priority: taskPriorityEnum,
         effortHours: z.number().min(0.25).max(200),
         order: z.number().int().min(1).max(20),
+        sourceExcerpt: z.string().trim().max(400).optional().nullable(),
       }),
     )
     .min(1)

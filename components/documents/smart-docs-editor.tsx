@@ -25,10 +25,15 @@ import { toast } from "sonner";
 import {
   createDocumentAction,
   deleteDocumentAction,
+  getDocumentArtifactsAction,
   getDocumentVersionsAction,
   restoreDocumentVersionAction,
   updateDocumentAction,
 } from "@/actions/document";
+import {
+  commitOrchestratedTasksAction,
+  previewGoalBreakdownAction,
+} from "@/actions/task";
 import { apiConfig } from "@/config/api";
 import { computeLineDiff } from "@/lib/diff";
 import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
@@ -48,6 +53,24 @@ interface DocVersionItem {
   title: string;
   content: string;
   createdAt: string | Date;
+}
+
+interface DocArtifactItem {
+  id: string;
+  kind: string;
+  targetLanguage: string | null;
+  content: string;
+  model: string;
+  createdAt: string | Date;
+}
+
+interface ExtractedDocTask {
+  title: string;
+  description: string;
+  priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+  effortHours: number;
+  order: number;
+  sourceExcerpt: string;
 }
 
 interface SmartDocsEditorProps {
@@ -85,6 +108,12 @@ export function SmartDocsEditor({
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [versions, setVersions] = useState<DocVersionItem[]>([]);
+  const [artifacts, setArtifacts] = useState<DocArtifactItem[]>([]);
+  const [extractedTasks, setExtractedTasks] = useState<ExtractedDocTask[] | null>(
+    null,
+  );
+  const [extractingTasks, setExtractingTasks] = useState(false);
+  const [committingTasks, setCommittingTasks] = useState(false);
   const [previewVersionId, setPreviewVersionId] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
@@ -110,6 +139,22 @@ export function SmartDocsEditor({
   }
 
   useEffect(() => {
+    if (!selectedId) {
+      setArtifacts([]);
+      return;
+    }
+    let active = true;
+    void getDocumentArtifactsAction(workspaceId, selectedId).then((res) => {
+      if (active && res.success && Array.isArray(res.data)) {
+        setArtifacts(res.data as DocArtifactItem[]);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [workspaceId, selectedId]);
+
+  useEffect(() => {
     return () => {
       if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     };
@@ -133,11 +178,13 @@ export function SmartDocsEditor({
 
   async function persistChanges(docId: string, nextTitle: string, nextContent: string) {
     setSaveState("saving");
+    const currentDoc = docs.find((d) => d.id === docId);
     const res = await updateDocumentAction({
       id: docId,
       workspaceId,
       title: nextTitle,
       content: nextContent,
+      expectedVersion: currentDoc?.version,
     });
     if (!res.success || !res.data) {
       setSaveState("error");
@@ -280,6 +327,7 @@ export function SmartDocsEditor({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           workspaceId,
+          documentId: selected?.id,
           action,
           text: content,
           targetLanguage: action === "translate" ? targetLanguage : undefined,
@@ -288,7 +336,11 @@ export function SmartDocsEditor({
       const json = (await res.json()) as {
         success: boolean;
         message?: string;
-        data?: { content: string; engineLabel?: string };
+        data?: {
+          content: string;
+          engineLabel?: string;
+          artifact?: DocArtifactItem | null;
+        };
       };
       if (!res.ok || !json.success) {
         toast.error(json.message ?? "AI assist failed");
@@ -296,8 +348,68 @@ export function SmartDocsEditor({
       }
       setAiResult(json.data?.content ?? "");
       setAiEngineLabel(json.data?.engineLabel ?? "Deterministic demo engine");
+      if (json.data?.artifact) {
+        const saved = json.data.artifact;
+        setArtifacts((prev) => [saved, ...prev]);
+      }
     } finally {
       setAiLoading(false);
+    }
+  }
+
+  async function handleExtractTasksToBoard() {
+    if (!selected || !content.trim()) return;
+    setExtractingTasks(true);
+    try {
+      const res = await previewGoalBreakdownAction({
+        workspaceId,
+        goal: `Extract tasks from "${title}":\n${content.slice(0, 800)}`,
+      });
+      if (!res.success || !res.data) {
+        toast.error(res.error ?? "Task extraction failed");
+        return;
+      }
+      const data = res.data as {
+        tasks: Array<{
+          title: string;
+          description: string;
+          priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+          effortHours: number;
+          order: number;
+        }>;
+      };
+      const excerpt = content.trim().slice(0, 180);
+      setExtractedTasks(
+        data.tasks.map((t) => ({ ...t, sourceExcerpt: excerpt })),
+      );
+    } finally {
+      setExtractingTasks(false);
+    }
+  }
+
+  async function handleConfirmExtractedTasks() {
+    if (!selected || !extractedTasks || extractedTasks.length === 0) return;
+    setCommittingTasks(true);
+    try {
+      const res = await commitOrchestratedTasksAction({
+        workspaceId,
+        sourceDocId: selected.id,
+        goal: `Extracted from ${title}`,
+        tasks: extractedTasks,
+      });
+      if (!res.success) {
+        toast.error(res.error ?? "Failed to create tasks");
+        return;
+      }
+      const created = Array.isArray(res.data) ? res.data : [];
+      setExtractedTasks(null);
+      if (created.length === 0) {
+        toast.info("All proposed tasks already exist for this document.");
+      } else {
+        toast.success(`Added ${created.length} task(s) to Task Board`);
+      }
+    } finally {
+      setCommittingTasks(false);
     }
   }
 
@@ -459,7 +571,7 @@ export function SmartDocsEditor({
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="border-border bg-secondary/40 flex flex-wrap items-center gap-2 rounded-lg border p-2">
-                <span className="flex items-center gap-1 px-2 text-xs font-semibold text-indigo-400">
+                <span className="text-brand flex items-center gap-1 px-2 text-xs font-semibold">
                   <Sparkles className="h-3.5 w-3.5" />
                   AI Assist:
                 </span>
@@ -467,7 +579,6 @@ export function SmartDocsEditor({
                   [
                     ["rewrite", "Rewrite"],
                     ["summarize", "Summarize"],
-                    ["extract_tasks", "Extract Tasks"],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -480,6 +591,16 @@ export function SmartDocsEditor({
                     {label}
                   </button>
                 ))}
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={extractingTasks || !content.trim()}
+                    onClick={() => void handleExtractTasksToBoard()}
+                    className="border-brand/50 bg-background text-brand hover:bg-accent rounded-md border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-50"
+                  >
+                    {extractingTasks ? "Extracting..." : "Extract tasks"}
+                  </button>
+                )}
                 <div className="flex items-center gap-1">
                   <select
                     value={targetLanguage}
@@ -684,11 +805,81 @@ export function SmartDocsEditor({
               )}
             </div>
 
+            {extractedTasks && extractedTasks.length > 0 && (
+              <div className="border-brand/50 bg-secondary/40 space-y-3 rounded-xl border p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold">
+                      Review Extracted Tasks ({extractedTasks.length})
+                    </p>
+                    <p className="text-muted-foreground text-[11px]">
+                      Edit titles or remove items before adding to Task Board. Duplicates for this doc are skipped automatically.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExtractedTasks(null)}
+                      className="border-border hover:bg-accent rounded-md border px-2.5 py-1 text-xs"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={committingTasks}
+                      onClick={() => void handleConfirmExtractedTasks()}
+                      className="bg-brand text-brand-foreground rounded-md px-3 py-1 text-xs font-semibold disabled:opacity-50"
+                    >
+                      {committingTasks ? "Saving..." : "Confirm & Add to Board"}
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  {extractedTasks.map((task, idx) => (
+                    <div
+                      key={`${task.order}-${idx}`}
+                      className="border-border bg-background flex items-center gap-2 rounded-lg border p-2 text-xs"
+                    >
+                      <input
+                        value={task.title}
+                        onChange={(e) =>
+                          setExtractedTasks((prev) =>
+                            prev
+                              ? prev.map((t, i) =>
+                                  i === idx ? { ...t, title: e.target.value } : t,
+                                )
+                              : prev,
+                          )
+                        }
+                        aria-label={`Extracted task ${idx + 1} title`}
+                        className="min-w-0 flex-1 bg-transparent font-medium outline-none"
+                      />
+                      <span className="border-border bg-secondary rounded border px-1.5 py-0.5 font-mono text-[10px]">
+                        {task.priority}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExtractedTasks((prev) =>
+                            prev ? prev.filter((_, i) => i !== idx) : prev,
+                          )
+                        }
+                        aria-label={`Remove task ${task.title}`}
+                        className="text-muted-foreground hover:text-destructive p-1"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {aiResult && (
-              <div className="border-indigo-500/30 bg-indigo-500/10 rounded-xl border p-4">
+              <div className="border-brand/40 bg-secondary/40 rounded-xl border p-4">
                 <div className="mb-2 flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-indigo-400">
+                    <span className="text-brand text-xs font-semibold">
                       AI Output
                     </span>
                     {aiEngineLabel && (
@@ -697,19 +888,50 @@ export function SmartDocsEditor({
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = `${content}\n\n${aiResult}`;
-                      setContent(next);
-                      scheduleAutosave(selected.id, title, next);
-                    }}
-                    className="text-xs font-medium text-indigo-400 underline"
-                  >
-                    Append to document
-                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = `${content}\n\n${aiResult}`;
+                        setContent(next);
+                        scheduleAutosave(selected.id, title, next);
+                      }}
+                      className="text-brand text-xs font-medium underline"
+                    >
+                      Append to document
+                    </button>
+                  )}
                 </div>
                 <MarkdownRenderer content={aiResult} />
+              </div>
+            )}
+
+            {artifacts.length > 0 && (
+              <div className="border-border space-y-2 border-t pt-4">
+                <p className="text-muted-foreground text-xs font-semibold uppercase">
+                  Saved AI Artifacts ({artifacts.length})
+                </p>
+                <div className="space-y-2">
+                  {artifacts.map((art) => (
+                    <details
+                      key={art.id}
+                      className="border-border bg-secondary/30 rounded-lg border px-3 py-2 text-xs"
+                    >
+                      <summary className="flex cursor-pointer items-center justify-between font-medium">
+                        <span>
+                          {art.kind}
+                          {art.targetLanguage ? ` (${art.targetLanguage})` : ""}
+                        </span>
+                        <span className="text-muted-foreground font-mono text-[10px]">
+                          {art.model}
+                        </span>
+                      </summary>
+                      <div className="border-border/60 mt-2 border-t pt-2">
+                        <MarkdownRenderer content={art.content} />
+                      </div>
+                    </details>
+                  ))}
+                </div>
               </div>
             )}
           </div>

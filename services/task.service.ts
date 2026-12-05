@@ -30,10 +30,11 @@ export async function getTasksByWorkspace(
   try {
     return await prisma.task.findMany({
       where: { workspaceId },
-      orderBy: [{ createdAt: "desc" }],
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
       include: {
         assignee: { select: { id: true, name: true, email: true } },
         project: { select: { id: true, name: true } },
+        sourceDoc: { select: { id: true, title: true } },
       },
     });
   } catch (error) {
@@ -102,6 +103,8 @@ export async function updateTask(input: UpdateTaskInput, userId?: string) {
           ? input.estimatedHours
           : existing.estimatedHours,
       tags: input.tags ?? existing.tags,
+      sortOrder:
+        input.sortOrder !== undefined ? input.sortOrder : existing.sortOrder,
     },
   });
 
@@ -257,20 +260,59 @@ export async function commitOrchestratedTasks(
 ) {
   await requireWorkspaceRole(userId, input.workspaceId, "MEMBER");
 
-  const sorted = [...input.tasks].sort((a, b) => a.order - b.order);
+  let verifiedSourceDocId: string | null = null;
+  const existingTitles = new Set<string>();
+
+  if (input.sourceDocId) {
+    const doc = await prisma.document.findFirst({
+      where: {
+        id: input.sourceDocId,
+        workspaceId: input.workspaceId,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    if (!doc) {
+      throw new AppError("NOT_FOUND", 404, "Source document not found");
+    }
+    verifiedSourceDocId = doc.id;
+
+    const existing = await prisma.task.findMany({
+      where: { workspaceId: input.workspaceId, sourceDocId: doc.id },
+      select: { title: true },
+    });
+    for (const row of existing) {
+      existingTitles.add(row.title.trim().toLowerCase());
+    }
+  }
+
+  const sorted = [...input.tasks]
+    .sort((a, b) => a.order - b.order)
+    .filter((sub) => !existingTitles.has(sub.title.trim().toLowerCase()));
+
+  if (sorted.length === 0) {
+    return [];
+  }
+
   const created = await prisma.$transaction(
-    sorted.map((sub) =>
+    sorted.map((sub, idx) =>
       prisma.task.create({
         data: {
           workspaceId: input.workspaceId,
           projectId: input.projectId ?? null,
+          sourceDocId: verifiedSourceDocId,
+          sourceExcerpt: sub.sourceExcerpt ?? null,
           title: sub.title,
           description: sub.description,
           status: "TODO",
           priority: sub.priority,
           estimatedHours: sub.effortHours,
-          tags: "ai-orchestrated",
+          sortOrder: Date.now() + idx,
+          tags: verifiedSourceDocId ? "doc-extracted" : "ai-orchestrated",
           aiGenerated: true,
+        },
+        include: {
+          sourceDoc: { select: { id: true, title: true } },
         },
       }),
     ),
@@ -280,9 +322,15 @@ export async function commitOrchestratedTasks(
     data: {
       workspaceId: input.workspaceId,
       userId,
-      action: "AI_GOAL_ORCHESTRATED",
+      action: verifiedSourceDocId
+        ? "DOC_TASKS_EXTRACTED"
+        : "AI_GOAL_ORCHESTRATED",
       entityType: "Task",
-      metadata: JSON.stringify({ goal: input.goal, count: created.length }),
+      metadata: JSON.stringify({
+        goal: input.goal,
+        sourceDocId: verifiedSourceDocId,
+        count: created.length,
+      }),
     },
   });
 

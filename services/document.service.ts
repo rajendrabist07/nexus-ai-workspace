@@ -3,8 +3,13 @@ import { prisma } from "@/lib/prisma/client";
 import { logger } from "@/lib/logger";
 import { AppError } from "@/lib/errors";
 import { requireWorkspaceRole } from "@/services/authz.service";
+import {
+  withPublicDocContext,
+  withWorkspaceContext,
+} from "@/lib/prisma/tenant-dal";
 import type {
   CreateDocumentInput,
+  SaveDocumentArtifactInput,
   UpdateDocumentInput,
 } from "@/lib/validations/document";
 
@@ -32,13 +37,15 @@ export async function getDocumentsByWorkspace(
 }
 
 export async function getPublicDocumentBySlug(slug: string) {
-  return prisma.document.findFirst({
-    where: { publicSlug: slug, isPublic: true, deletedAt: null },
-    include: {
-      author: { select: { name: true } },
-      workspace: { select: { name: true } },
-    },
-  });
+  return withPublicDocContext(slug, (tx) =>
+    tx.document.findFirst({
+      where: { publicSlug: slug, isPublic: true, deletedAt: null },
+      include: {
+        author: { select: { name: true } },
+        workspace: { select: { name: true } },
+      },
+    }),
+  );
 }
 
 export async function createDocument(
@@ -98,6 +105,17 @@ export async function updateDocument(
     throw new AppError("NOT_FOUND", 404, "Document not found");
   }
 
+  if (
+    input.expectedVersion !== undefined &&
+    existing.version !== input.expectedVersion
+  ) {
+    throw new AppError(
+      "CONFLICT",
+      409,
+      "Document was modified in another session. Reload to see the latest version.",
+    );
+  }
+
   const publicSlug =
     input.isPublic === true && !existing.publicSlug
       ? crypto.randomBytes(6).toString("hex")
@@ -105,7 +123,14 @@ export async function updateDocument(
 
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.document.updateMany({
-      where: { id: input.id, workspaceId: input.workspaceId, deletedAt: null },
+      where: {
+        id: input.id,
+        workspaceId: input.workspaceId,
+        deletedAt: null,
+        ...(input.expectedVersion !== undefined
+          ? { version: input.expectedVersion }
+          : {}),
+      },
       data: {
         title: input.title ?? existing.title,
         content: input.content ?? existing.content,
@@ -116,7 +141,11 @@ export async function updateDocument(
     });
 
     if (result.count !== 1) {
-      throw new AppError("NOT_FOUND", 404, "Document not found");
+      throw new AppError(
+        "CONFLICT",
+        409,
+        "Document was modified in another session. Reload to see the latest version.",
+      );
     }
 
     const nextDoc = await tx.document.findFirst({
@@ -220,4 +249,54 @@ export async function deleteDocument(
     throw new AppError("NOT_FOUND", 404, "Document not found");
   }
   return res;
+}
+
+export async function saveDocumentArtifact(
+  userId: string,
+  input: SaveDocumentArtifactInput,
+) {
+  return withWorkspaceContext(
+    { userId, workspaceId: input.workspaceId, permission: "ai:execute" },
+    async (tx) => {
+      const doc = await tx.document.findFirst({
+        where: {
+          id: input.documentId,
+          workspaceId: input.workspaceId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (!doc) {
+        throw new AppError("NOT_FOUND", 404, "Document not found");
+      }
+
+      return tx.documentArtifact.create({
+        data: {
+          workspaceId: input.workspaceId,
+          documentId: doc.id,
+          kind: input.kind,
+          targetLanguage: input.targetLanguage ?? null,
+          content: input.content,
+          model: input.model,
+          createdById: userId,
+        },
+      });
+    },
+  );
+}
+
+export async function getDocumentArtifacts(
+  workspaceId: string,
+  documentId: string,
+  userId: string,
+) {
+  return withWorkspaceContext(
+    { userId, workspaceId, permission: "content:read" },
+    (tx) =>
+      tx.documentArtifact.findMany({
+        where: { workspaceId, documentId },
+        orderBy: { createdAt: "desc" },
+        take: 12,
+      }),
+  );
 }

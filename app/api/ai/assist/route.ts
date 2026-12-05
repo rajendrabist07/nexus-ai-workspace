@@ -9,6 +9,7 @@ import {
 } from "@/services/billing.service";
 import { buildDocAssistPrompt } from "@/lib/ai/prompts";
 import { generateAiCompletion } from "@/lib/ai/providers";
+import { saveDocumentArtifact } from "@/services/document.service";
 import { checkRateLimitWithPolicy } from "@/lib/rate-limit";
 import { apiConfig } from "@/config/api";
 import { MESSAGES } from "@/constants/messages";
@@ -51,7 +52,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const { workspaceId, action, targetLanguage, text, model } = parsed.data;
+    const { workspaceId, documentId, action, targetLanguage, text, model } =
+      parsed.data;
     const wsRate = await checkRateLimitWithPolicy(
       `ai:ws:${workspaceId}`,
       apiConfig.rateLimit.aiRequestsPerMinute * 2,
@@ -95,6 +97,29 @@ export async function POST(request: Request) {
         tokens: result.tokens,
       });
 
+      let artifact = null;
+      if (
+        documentId &&
+        (action === "summarize" ||
+          action === "translate" ||
+          action === "translate_ne" ||
+          action === "translate_es")
+      ) {
+        const lang =
+          action === "summarize"
+            ? null
+            : (targetLanguage ??
+              (action === "translate_ne" ? "Nepali" : "Spanish"));
+        artifact = await saveDocumentArtifact(user.id, {
+          workspaceId,
+          documentId,
+          kind: action === "summarize" ? "SUMMARY" : "TRANSLATION",
+          targetLanguage: lang,
+          content: result.content,
+          model: result.engineLabel,
+        });
+      }
+
       return NextResponse.json({
         success: true,
         data: {
@@ -102,6 +127,7 @@ export async function POST(request: Request) {
           tokens: result.tokens,
           provider: result.provider,
           engineLabel: result.engineLabel,
+          artifact,
         },
       });
     } catch (aiError) {

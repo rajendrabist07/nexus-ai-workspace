@@ -17,6 +17,7 @@ export const updateDocumentSchema = z.object({
   title: z.string().trim().min(1).max(140).optional(),
   content: z.string().max(100_000).optional(),
   isPublic: z.boolean().optional(),
+  expectedVersion: z.number().int().positive().optional(),
 });
 
 export const deleteDocumentSchema = z.object({
@@ -24,6 +25,16 @@ export const deleteDocumentSchema = z.object({
   workspaceId: z.string().min(1),
 });
 
+export const saveDocumentArtifactSchema = z.object({
+  workspaceId: z.string().min(1),
+  documentId: z.string().min(1),
+  kind: z.enum(["SUMMARY", "TRANSLATION"]),
+  targetLanguage: z.string().trim().max(40).optional().nullable(),
+  content: z.string().trim().min(1).max(100_000),
+  model: z.string().trim().min(1).max(120),
+});
+
 export type CreateDocumentInput = z.infer<typeof createDocumentSchema>;
 export type UpdateDocumentInput = z.infer<typeof updateDocumentSchema>;
 export type DeleteDocumentInput = z.infer<typeof deleteDocumentSchema>;
+export type SaveDocumentArtifactInput = z.infer<typeof saveDocumentArtifactSchema>;

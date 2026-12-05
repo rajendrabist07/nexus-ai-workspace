@@ -58,6 +58,7 @@ export const aiChatRequestSchema = z.object({
 
 export const aiAssistActionSchema = z.object({
   workspaceId: z.string().min(1),
+  documentId: z.string().min(1).optional(),
   action: z.enum([
     "rewrite",
     "summarize",

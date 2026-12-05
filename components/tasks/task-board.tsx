@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -10,6 +11,7 @@ import {
   ArrowUp,
   Check,
   Clock,
+  FileText,
   GripVertical,
   Loader2,
   Minus,
@@ -39,6 +41,8 @@ interface TaskItem {
   estimatedHours: number | null;
   aiGenerated: boolean;
   tags: string;
+  sortOrder?: number;
+  sourceDoc?: { id: string; title: string } | null;
 }
 
 interface ProposedTask {
@@ -108,6 +112,21 @@ export function TaskBoard({
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   const quickAddRef = useRef<HTMLInputElement>(null);
+
+  // Sync local state when server props refresh
+  useEffect(() => {
+    setTasks(initialTasks);
+  }, [initialTasks]);
+
+  // Short-interval revalidation for multi-user board sync when tab is visible
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        router.refresh();
+      }
+    }, 15_000);
+    return () => clearInterval(id);
+  }, [router]);
 
   async function handleAiBreakdown(e: FormEvent) {
     e.preventDefault();
@@ -182,13 +201,36 @@ export function TaskBoard({
     }
   }
 
-  async function handleStatusChange(id: string, status: TaskStatus) {
+  async function handleStatusChange(
+    id: string,
+    status: TaskStatus,
+    nextSortOrder?: number,
+  ) {
     const previous = tasks;
     const current = tasks.find((t) => t.id === id);
-    if (!current || current.status === status) return;
+    if (!current || (current.status === status && nextSortOrder === undefined)) {
+      return;
+    }
 
-    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status } : t)));
-    const res = await updateTaskAction({ id, workspaceId, status });
+    const computedOrder =
+      nextSortOrder ??
+      tasks
+        .filter((t) => t.status === status)
+        .reduce((max, t) => Math.max(max, t.sortOrder ?? 0), 0) + 100;
+
+    setTasks((prev) =>
+      prev
+        .map((t) =>
+          t.id === id ? { ...t, status, sortOrder: computedOrder } : t,
+        )
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    );
+    const res = await updateTaskAction({
+      id,
+      workspaceId,
+      status,
+      sortOrder: computedOrder,
+    });
     if (!res.success) {
       setTasks(previous);
       toast.error(res.error ?? "Update failed — reverted");
@@ -526,6 +568,26 @@ export function TaskBoard({
                         setDraggedTaskId(null);
                         setDragOverCol(null);
                       }}
+                      onDragOver={(e) => {
+                        if (!canEdit) return;
+                        e.preventDefault();
+                      }}
+                      onDrop={(e) => {
+                        if (!canEdit) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDragOverCol(null);
+                        const sourceId =
+                          e.dataTransfer.getData("text/plain") || draggedTaskId;
+                        setDraggedTaskId(null);
+                        if (!sourceId || sourceId === task.id) return;
+                        const colList = colTasks;
+                        const targetIdx = colList.findIndex((t) => t.id === task.id);
+                        const prevTask = targetIdx > 0 ? colList[targetIdx - 1] : null;
+                        const prevOrder = prevTask?.sortOrder ?? (task.sortOrder ?? 100) - 100;
+                        const nextOrder = (prevOrder + (task.sortOrder ?? 100)) / 2;
+                        void handleStatusChange(sourceId, col.id, nextOrder);
+                      }}
                       className="bg-card border-border group hover:border-brand/60 rounded-lg border p-3 transition"
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -554,6 +616,16 @@ export function TaskBoard({
                         <p className="text-muted-foreground mt-1.5 line-clamp-2 text-[11px]">
                           {task.description}
                         </p>
+                      )}
+
+                      {task.sourceDoc && (
+                        <Link
+                          href={`/documents?docId=${task.sourceDoc.id}`}
+                          className="border-border bg-secondary/60 text-brand mt-2 inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium hover:underline"
+                        >
+                          <FileText className="h-2.5 w-2.5 shrink-0" />
+                          <span className="truncate">{task.sourceDoc.title}</span>
+                        </Link>
                       )}
 
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
