@@ -97,6 +97,11 @@ export function TaskBoard({
 }) {
   const router = useRouter();
   const [tasks, setTasks] = useState<TaskItem[]>(initialTasks);
+  const [prevInitialTasks, setPrevInitialTasks] = useState(initialTasks);
+  if (initialTasks !== prevInitialTasks) {
+    setPrevInitialTasks(initialTasks);
+    setTasks(initialTasks);
+  }
   const [mobileCol, setMobileCol] = useState<TaskStatus>("TODO");
   const [goal, setGoal] = useState("");
   const [orchestrating, setOrchestrating] = useState(false);
@@ -112,11 +117,6 @@ export function TaskBoard({
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   const quickAddRef = useRef<HTMLInputElement>(null);
-
-  // Sync local state when server props refresh
-  useEffect(() => {
-    setTasks(initialTasks);
-  }, [initialTasks]);
 
   // Short-interval revalidation for multi-user board sync when tab is visible
   useEffect(() => {

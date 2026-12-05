@@ -60,7 +60,7 @@ export async function assertCanCreateWorkspace(userId: string) {
   const ent = getEntitlements(highestTier);
   if (ownedCount >= ent.maxWorkspaces) {
     throw new AppError(
-      "PLAN_LIMIT_REACHED",
+      "FORBIDDEN",
       403,
       `${ent.name} plan allows up to ${ent.maxWorkspaces} owned workspaces.`,
     );
@@ -80,7 +80,7 @@ export async function assertCanAddMember(workspaceId: string) {
   const ent = getEntitlements(sub?.tier ?? "FREE");
   if (memberCount + pendingInvites >= ent.maxMembers) {
     throw new AppError(
-      "PLAN_LIMIT_REACHED",
+      "FORBIDDEN",
       403,
       `${ent.name} plan allows up to ${ent.maxMembers} seats (members + pending invites).`,
     );

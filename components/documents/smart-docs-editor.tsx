@@ -139,10 +139,7 @@ export function SmartDocsEditor({
   }
 
   useEffect(() => {
-    if (!selectedId) {
-      setArtifacts([]);
-      return;
-    }
+    if (!selectedId) return;
     let active = true;
     void getDocumentArtifactsAction(workspaceId, selectedId).then((res) => {
       if (active && res.success && Array.isArray(res.data)) {

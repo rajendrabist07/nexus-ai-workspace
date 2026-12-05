@@ -88,6 +88,16 @@ const state = vi.hoisted(() => ({
   threads: [] as ThreadRow[],
   subscriptions: [] as SubscriptionRow[],
   usageLogs: [] as UsageLogRow[],
+  creditLedger: [] as Array<{
+    id: string;
+    workspaceId: string;
+    userId: string;
+    usageLogId?: string | null;
+    entryType: string;
+    amount: number;
+    balanceAfter: number;
+    reason: string;
+  }>,
   activityLogs: [] as Array<Record<string, unknown>>,
   seq: 0,
 }));
@@ -139,12 +149,16 @@ vi.mock("@/lib/prisma/client", () => {
         where,
         data,
       }: {
-        where: { id: string; workspaceId: string };
+        where: { id: string; workspaceId: string; version?: number };
         data: Partial<DocRow> & { version?: { increment: number } };
       }) => {
         let count = 0;
         state.documents = state.documents.map((d) => {
-          if (d.id === where.id && d.workspaceId === where.workspaceId) {
+          if (
+            d.id === where.id &&
+            d.workspaceId === where.workspaceId &&
+            (where.version === undefined || d.version === where.version)
+          ) {
             count += 1;
             return {
               ...d,
@@ -396,6 +410,25 @@ vi.mock("@/lib/prisma/client", () => {
         return state.usageLogs[idx];
       },
     },
+    creditLedger: {
+      create: async ({
+        data,
+      }: {
+        data: {
+          workspaceId: string;
+          userId: string;
+          usageLogId?: string | null;
+          entryType: string;
+          amount: number;
+          balanceAfter: number;
+          reason: string;
+        };
+      }) => {
+        const row = { id: nextId("cl"), ...data };
+        state.creditLedger.push(row);
+        return row;
+      },
+    },
     activityLog: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
         state.activityLogs.push(data);
@@ -534,10 +567,11 @@ describe("Multi-Tenant Isolation, RBAC & Atomic Credits", () => {
         monthlyCredits: 250,
         creditsUsed: 245, // 5 credits remaining
         periodStart: new Date(),
-        periodEnd: new Date(),
+        periodEnd: new Date(Date.now() + 86_400_000),
       },
     ];
     state.usageLogs = [];
+    state.creditLedger = [];
     state.activityLogs = [];
   });
 
@@ -711,5 +745,18 @@ describe("Multi-Tenant Isolation, RBAC & Atomic Credits", () => {
     });
     expect(secondResult).toBeNull();
     expect(state.subscriptions[0].creditsUsed).toBe(245);
+    expect(state.creditLedger.some((c) => c.entryType === "SPEND")).toBe(true);
+    expect(state.creditLedger.some((c) => c.entryType === "REFUND")).toBe(true);
+  });
+
+  it("enforces optimistic concurrency on Smart Docs when expectedVersion is stale", async () => {
+    await expect(
+      updateDocument("user_a", {
+        id: "doc_a1",
+        workspaceId: "ws_a",
+        title: "Stale Write",
+        expectedVersion: 99,
+      }),
+    ).rejects.toThrow(/modified in another session/i);
   });
 });
