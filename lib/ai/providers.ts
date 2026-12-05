@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import type {
@@ -443,20 +444,73 @@ export function resolveAiProvider(model: string): AiProvider {
   return deterministicProvider;
 }
 
+function isRetryableProviderError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b(429|500|502|503|504)\b/.test(msg);
+}
+
+async function withBoundedRetry<T>(
+  fn: () => Promise<T>,
+  signal?: AbortSignal,
+  maxRetries = 2,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    if (signal?.aborted) {
+      throw new Error("Request aborted");
+    }
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= maxRetries || !isRetryableProviderError(err) || signal?.aborted) {
+        throw err;
+      }
+      const backoffMs = 200 * Math.pow(2, attempt) + crypto.randomInt(40, 180);
+      attempt += 1;
+      await new Promise((r) => setTimeout(r, backoffMs));
+    }
+  }
+}
+
+export function resolveFallbackProvider(primary: AiProviderName): AiProvider | null {
+  if (primary === "gemini" && env.OPENAI_API_KEY) return openaiProvider;
+  if (primary === "openai" && env.GEMINI_API_KEY) return geminiProvider;
+  return null;
+}
+
 export async function generateAiCompletion(
   options: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
-  const provider = resolveAiProvider(options.model);
-  if (provider.name === "deterministic") {
+  const primary = resolveAiProvider(options.model);
+  if (primary.name === "deterministic") {
     return deterministicProvider.complete(options);
   }
 
   try {
-    return await provider.complete(options);
+    return await withBoundedRetry(
+      () => primary.complete(options),
+      options.signal,
+    );
   } catch (error) {
-    logger.warn(`${provider.name} call failed, falling back`, "lib/ai", {
+    logger.warn(`${primary.name} call failed, checking fallback`, "lib/ai", {
       error: error instanceof Error ? error.message : String(error),
     });
+    const secondary = resolveFallbackProvider(primary.name);
+    if (secondary && !options.signal?.aborted) {
+      try {
+        return await secondary.complete({
+          ...options,
+          model: secondary.name === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash",
+        });
+      } catch (secondaryError) {
+        logger.warn(`${secondary.name} fallback failed`, "lib/ai", {
+          error:
+            secondaryError instanceof Error
+              ? secondaryError.message
+              : String(secondaryError),
+        });
+      }
+    }
     return deterministicProvider.complete(options);
   }
 }
@@ -493,9 +547,43 @@ export async function* streamAiCompletion(
       };
       return;
     }
-    logger.warn(`${provider.name} stream failed, falling back`, "lib/ai", {
+    logger.warn(`${provider.name} stream failed, checking fallback`, "lib/ai", {
       error: error instanceof Error ? error.message : String(error),
     });
+    const secondary = resolveFallbackProvider(provider.name);
+    if (secondary) {
+      try {
+        const secModel =
+          secondary.name === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash";
+        for await (const chunk of secondary.stream({
+          ...options,
+          model: secModel,
+        })) {
+          if (chunk.type === "token" && chunk.text) emittedToken = true;
+          yield {
+            ...chunk,
+            provider: secondary.name,
+            engineLabel: getEngineLabel(secondary.name, secModel),
+          };
+        }
+        return;
+      } catch (secErr) {
+        if (options.signal?.aborted || emittedToken) {
+          yield {
+            type: "error",
+            message: options.signal?.aborted
+              ? "Request aborted"
+              : "Stream interrupted",
+            provider: secondary.name,
+            engineLabel: getEngineLabel(secondary.name, options.model),
+          };
+          return;
+        }
+        logger.warn(`${secondary.name} stream fallback failed`, "lib/ai", {
+          error: secErr instanceof Error ? secErr.message : String(secErr),
+        });
+      }
+    }
     for await (const chunk of deterministicProvider.stream(options)) {
       yield {
         ...chunk,

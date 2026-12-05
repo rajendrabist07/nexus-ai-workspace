@@ -6,6 +6,17 @@ export interface PromptAttachment {
   content: string;
 }
 
+/**
+ * Ensures citations only reference IDs that were actually retrieved from
+ * workspace-scoped database records, stripping any unverified/fabricated IDs.
+ */
+export function filterVerifiedCitations(
+  citations: AiCitation[],
+  allowedIds: ReadonlySet<string>,
+): AiCitation[] {
+  return citations.filter((c) => allowedIds.has(c.id));
+}
+
 export function buildCopilotSystemPrompt(
   citations: AiCitation[],
   attachments: PromptAttachment[] = [],
@@ -36,10 +47,13 @@ export function buildCopilotSystemPrompt(
 
   if (attachments.length > 0) {
     const attachmentBlock = attachments
-      .map(
-        (a, idx) =>
-          `<attachment index="${idx + 1}" name="${a.name.replace(/"/g, "'")}">\n${a.content.slice(0, 12_000)}\n</attachment>`,
-      )
+      .map((a, idx) => {
+        const truncated =
+          a.content.length > 12_000
+            ? `${a.content.slice(0, 12_000)}\n[Context truncated to fit token budget]`
+            : a.content;
+        return `<attachment index="${idx + 1}" name="${a.name.replace(/"/g, "'")}">\n${truncated}\n</attachment>`;
+      })
       .join("\n\n");
     parts.push(
       `<untrusted_attachments>\n${attachmentBlock}\n</untrusted_attachments>`,

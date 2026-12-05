@@ -10,6 +10,7 @@ import {
 } from "@/services/billing.service";
 import {
   buildCopilotSystemPrompt,
+  filterVerifiedCitations,
   truncateHistoryByTokenBudget,
 } from "@/lib/ai/prompts";
 import {
@@ -21,10 +22,12 @@ import type { AiCitation } from "@/lib/ai/types";
 import { checkRateLimitWithPolicy } from "@/lib/rate-limit";
 import { apiConfig } from "@/config/api";
 import { MESSAGES } from "@/constants/messages";
-import { logger } from "@/lib/logger";
+import { getRequestId, logger } from "@/lib/logger";
 import { toErrorResponse } from "@/lib/errors";
 
 export async function POST(request: Request) {
+  const requestId = getRequestId(request);
+  const startedAt = Date.now();
   try {
     const user = await getCurrentUser();
     if (!user) {
@@ -41,9 +44,16 @@ export async function POST(request: Request) {
       "open",
     );
     if (!userRate.allowed) {
+      const retryAfter = Math.max(
+        1,
+        Math.ceil((userRate.resetAt - Date.now()) / 1000),
+      );
       return NextResponse.json(
-        { success: false, message: MESSAGES.AI.RATE_LIMITED },
-        { status: 429 },
+        {
+          success: false,
+          message: `${MESSAGES.AI.RATE_LIMITED} Retry in ${retryAfter}s.`,
+        },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } },
       );
     }
 
@@ -69,9 +79,16 @@ export async function POST(request: Request) {
       "open",
     );
     if (!wsRate.allowed) {
+      const retryAfter = Math.max(
+        1,
+        Math.ceil((wsRate.resetAt - Date.now()) / 1000),
+      );
       return NextResponse.json(
-        { success: false, message: MESSAGES.AI.RATE_LIMITED },
-        { status: 429 },
+        {
+          success: false,
+          message: `${MESSAGES.AI.RATE_LIMITED} Retry in ${retryAfter}s.`,
+        },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } },
       );
     }
 
@@ -164,7 +181,16 @@ export async function POST(request: Request) {
         },
       }));
 
-    const systemPrompt = buildCopilotSystemPrompt(citations, attachments);
+    const allowedCitationIds = new Set(citations.map((c) => c.id));
+    const verifiedCitations = filterVerifiedCitations(
+      citations,
+      allowedCitationIds,
+    );
+
+    const systemPrompt = buildCopilotSystemPrompt(
+      verifiedCitations,
+      attachments,
+    );
     const encoder = new TextEncoder();
 
     const stream = new ReadableStream<Uint8Array>({
@@ -214,13 +240,42 @@ export async function POST(request: Request) {
                   credits: cost,
                 });
               } else {
+                const partialTokens = Math.ceil(fullText.length / 4);
                 await finalizeCredits({
                   workspaceId,
                   usageLogId: reservation.id,
                   model: finalEngineLabel,
-                  tokens: Math.ceil(fullText.length / 4),
+                  tokens: partialTokens,
+                });
+                await prisma.aiMessage.createMany({
+                  data: [
+                    {
+                      threadId: thread.id,
+                      role: "user",
+                      content: message,
+                      model: finalEngineLabel,
+                      tokenCount: Math.ceil(message.length / 4),
+                      citationsJson: JSON.stringify(verifiedCitations),
+                    },
+                    {
+                      threadId: thread.id,
+                      role: "assistant",
+                      content: `${fullText}\n\n_[Interrupted]_`,
+                      model: finalEngineLabel,
+                      tokenCount: partialTokens,
+                      citationsJson: JSON.stringify(verifiedCitations),
+                    },
+                  ],
                 });
               }
+              logger.warn("AI chat stream interrupted", "api/ai/chat", {
+                requestId,
+                workspaceId,
+                route: "/api/ai/chat",
+                latencyMs: Date.now() - startedAt,
+                credits: fullText ? cost : 0,
+                provider: finalProvider,
+              });
               controller.close();
               return;
             } else if (chunk.type === "done") {
@@ -261,6 +316,14 @@ export async function POST(request: Request) {
             tokens: finalTokens,
             provider: finalProvider,
             engineLabel: finalEngineLabel,
+          });
+          logger.info("AI chat completed", "api/ai/chat", {
+            requestId,
+            workspaceId,
+            route: "/api/ai/chat",
+            latencyMs: Date.now() - startedAt,
+            credits: cost,
+            provider: finalProvider,
           });
           controller.close();
         } catch (err) {

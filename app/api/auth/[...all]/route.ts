@@ -24,14 +24,17 @@ export async function POST(request: Request) {
   const rate = await checkRateLimitWithPolicy(`auth:${ip}`, 15, 60_000, "closed");
 
   if (!rate.allowed) {
+    const retryAfter = Math.max(
+      1,
+      Math.ceil((rate.resetAt - Date.now()) / 1000),
+    );
     return NextResponse.json(
       {
         error: {
-          message:
-            "Too many authentication attempts. Please wait a minute and try again.",
+          message: `Too many authentication attempts. Please wait ${retryAfter}s and try again.`,
         },
       },
-      { status: 429 },
+      { status: 429, headers: { "Retry-After": String(retryAfter) } },
     );
   }
 

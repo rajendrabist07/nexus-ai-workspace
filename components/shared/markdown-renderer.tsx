@@ -3,9 +3,38 @@
 import { useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 
+function isSafeUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (trimmed.startsWith("/")) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 function renderInline(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+  const parts = text.split(/(\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
   return parts.map((part, idx) => {
+    const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+    if (linkMatch) {
+      const [, label, href] = linkMatch;
+      if (isSafeUrl(href)) {
+        return (
+          <a
+            key={idx}
+            href={href}
+            target={href.startsWith("/") ? undefined : "_blank"}
+            rel={href.startsWith("/") ? undefined : "noopener noreferrer nofollow"}
+            className="text-brand underline underline-offset-2"
+          >
+            {label}
+          </a>
+        );
+      }
+      return <span key={idx}>{label}</span>;
+    }
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
         <strong key={idx} className="text-foreground font-semibold">
@@ -17,7 +46,7 @@ function renderInline(text: string): ReactNode[] {
       return (
         <code
           key={idx}
-          className="bg-background/80 border-border rounded border px-1.5 py-0.5 font-mono text-[12px] text-indigo-400"
+          className="bg-background/80 border-border text-brand rounded border px-1.5 py-0.5 font-mono text-[12px]"
         >
           {part.slice(1, -1)}
         </code>
@@ -76,9 +105,9 @@ export function MarkdownRenderer({ content }: { content: string }) {
   if (!content) {
     return (
       <div className="flex items-center gap-1.5 py-1">
-        <span className="h-2 w-2 animate-bounce rounded-full bg-indigo-400" />
-        <span className="h-2 w-2 animate-bounce rounded-full bg-indigo-400 [animation-delay:120ms]" />
-        <span className="h-2 w-2 animate-bounce rounded-full bg-indigo-400 [animation-delay:240ms]" />
+        <span className="bg-brand h-2 w-2 animate-bounce rounded-full" />
+        <span className="bg-brand h-2 w-2 animate-bounce rounded-full [animation-delay:120ms]" />
+        <span className="bg-brand h-2 w-2 animate-bounce rounded-full [animation-delay:240ms]" />
       </div>
     );
   }
@@ -137,7 +166,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
                 return (
                   <blockquote
                     key={lineIdx}
-                    className="border-indigo-500/60 text-muted-foreground border-l-2 pl-3 italic"
+                    className="border-brand/60 text-muted-foreground border-l-2 pl-3 italic"
                   >
                     {renderInline(trimmed.slice(2))}
                   </blockquote>
@@ -146,7 +175,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
               if (/^[-*]\s+/.test(trimmed)) {
                 return (
                   <div key={lineIdx} className="flex items-start gap-2 pl-1">
-                    <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
+                    <span className="bg-brand mt-2 h-1.5 w-1.5 shrink-0 rounded-full" />
                     <span>{renderInline(trimmed.replace(/^[-*]\s+/, ""))}</span>
                   </div>
                 );
@@ -156,7 +185,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
                 if (match) {
                   return (
                     <div key={lineIdx} className="flex items-start gap-2 pl-1">
-                      <span className="font-mono text-xs font-semibold text-indigo-400">
+                      <span className="text-brand font-mono text-xs font-semibold">
                         {match[1]}
                       </span>
                       <span>{renderInline(match[2])}</span>

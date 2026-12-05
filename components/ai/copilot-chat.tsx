@@ -411,6 +411,10 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
         const err = (await response.json().catch(() => ({}))) as {
           message?: string;
         };
+        const retry = response.headers.get("Retry-After");
+        if (response.status === 429 && retry) {
+          throw new Error(`Rate limited. Retry in ${retry}s.`);
+        }
         throw new Error(err.message ?? "AI request failed");
       }
 

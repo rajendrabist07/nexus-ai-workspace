@@ -119,6 +119,7 @@ export function SmartDocsEditor({
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   const wordCount = content.trim() ? content.trim().split(/\s+/).length : 0;
   const charCount = content.length;
@@ -310,6 +311,12 @@ export function SmartDocsEditor({
     }
   }
 
+  function stopAiAction() {
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
+    setAiLoading(false);
+  }
+
   async function runAiAction(
     action: "rewrite" | "summarize" | "translate" | "extract_tasks",
   ) {
@@ -317,11 +324,17 @@ export function SmartDocsEditor({
       toast.error("Write some text first");
       return;
     }
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
     setAiLoading(true);
+    setAiResult("");
+    setAiEngineLabel("");
     try {
       const res = await fetch(apiConfig.endpoints.aiAssist, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           workspaceId,
           documentId: selected?.id,
@@ -330,26 +343,64 @@ export function SmartDocsEditor({
           targetLanguage: action === "translate" ? targetLanguage : undefined,
         }),
       });
-      const json = (await res.json()) as {
-        success: boolean;
-        message?: string;
-        data?: {
-          content: string;
-          engineLabel?: string;
-          artifact?: DocArtifactItem | null;
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as {
+          message?: string;
         };
-      };
-      if (!res.ok || !json.success) {
-        toast.error(json.message ?? "AI assist failed");
+        const retry = res.headers.get("Retry-After");
+        toast.error(
+          retry && res.status === 429
+            ? `Rate limited. Retry in ${retry}s.`
+            : (err.message ?? "AI assist failed"),
+        );
         return;
       }
-      setAiResult(json.data?.content ?? "");
-      setAiEngineLabel(json.data?.engineLabel ?? "Deterministic demo engine");
-      if (json.data?.artifact) {
-        const saved = json.data.artifact;
-        setArtifacts((prev) => [saved, ...prev]);
+
+      const reader = res.body?.getReader();
+      if (!reader) return;
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const evt = JSON.parse(trimmed) as {
+              type: string;
+              text?: string;
+              engineLabel?: string;
+              artifact?: DocArtifactItem | null;
+              message?: string;
+            };
+            if (evt.type === "meta" && evt.engineLabel) {
+              setAiEngineLabel(evt.engineLabel);
+            } else if (evt.type === "token" && evt.text) {
+              setAiResult((prev) => prev + evt.text);
+            } else if (evt.type === "done") {
+              if (evt.engineLabel) setAiEngineLabel(evt.engineLabel);
+              if (evt.artifact) {
+                const saved = evt.artifact;
+                setArtifacts((prev) => [saved, ...prev]);
+              }
+            } else if (evt.type === "error") {
+              toast.error(evt.message ?? "AI stream interrupted");
+            }
+          } catch {
+            // ignore partial chunk
+          }
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        toast.error("AI assist failed");
       }
     } finally {
+      aiAbortRef.current = null;
       setAiLoading(false);
     }
   }
@@ -588,6 +639,15 @@ export function SmartDocsEditor({
                     {label}
                   </button>
                 ))}
+                {aiLoading && (
+                  <button
+                    type="button"
+                    onClick={stopAiAction}
+                    className="bg-destructive text-destructive-foreground rounded-md px-2.5 py-1 text-xs font-semibold"
+                  >
+                    Stop
+                  </button>
+                )}
                 {canEdit && (
                   <button
                     type="button"
