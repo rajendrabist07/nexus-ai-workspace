@@ -1,87 +1,97 @@
-# Nexus AI Workspace — Evidence-Based Security & Product Audit
+# Nexus AI Workspace — Production Hardening Audit (Phase 0)
 
-**Date:** 2026-12-02  
-**Scope:** Full-stack audit of `nexus-ai-workspace` (no code changes made in Phase 0).
+**Date:** 2026-12-05  
+**Scope:** Read-only audit of `nexus-ai-workspace` (no source code modified in Phase 0).  
+**Baseline:** `npx tsc --noEmit` (PASS), `npm run lint` (PASS), `npm test` (2 files, 20 tests PASS).
 
 ---
 
-## 1. Feature Reality Matrix
+## 1. Severity-Ranked Findings
 
-| Feature | Claimed | Actually works (Y/N/Partial) | Evidence |
+### Critical / Security
+1. **[SEC-01] No PostgreSQL Row-Level Security (RLS) or Single Tenant DAL**
+   - **Evidence:** `prisma/migrations/` contains only `20260725112927_init` and `20260803121716_better_auth` (no `ENABLE ROW LEVEL SECURITY` or `FORCE ROW LEVEL SECURITY`). Direct `prisma.*` calls are made inside route handlers (`app/api/ai/chat/route.ts:83,97,115,153,233`, `app/api/ai/threads/route.ts:32,49`, `app/api/workflows/run/route.ts:45,124,152,240,248,270`) rather than a single tenant-context Data Access Layer.
+   - **Impact:** Application relies solely on TypeScript `where: { workspaceId }` clauses; no database-level defense-in-depth (`SET LOCAL app.workspace_id`) with a non-superuser role.
+
+2. **[SEC-02] Plan Entitlements (`maxMembers`, `maxWorkspaces`) Defined but Not Enforced**
+   - **Evidence:** `constants/plans.ts:7-8,21-22,36-37` defines `maxMembers` and `maxWorkspaces`, but `services/workspace.service.ts:11-50` (`createWorkspaceForUser`) and `services/workspace.service.ts:184-218` (`inviteWorkspaceMember`) never check `PLAN_TIERS[tier]` limits.
+   - **Impact:** A `FREE` workspace can create unlimited workspaces and invite unlimited members.
+
+3. **[SEC-03] `resetDemoDataAction` Missing Zod Validation**
+   - **Evidence:** `actions/workspace.ts:87-94` validates `workspaceId` with `typeof workspaceId !== "string"` instead of a Zod schema.
+
+### High / Data Loss & Integrity
+4. **[DATA-01] Smart Docs Lacks Optimistic Concurrency Control (`version` Conflict Check)**
+   - **Evidence:** `services/document.service.ts:107-116` runs `updateMany({ where: { id: input.id, workspaceId: input.workspaceId, deletedAt: null }, data: { ..., version: { increment: 1 } } })` without checking `expectedVersion` or `updatedAt`.
+   - **Impact:** Two tabs or concurrent editors silently overwrite each other.
+
+5. **[DATA-02] Smart Docs AI Summaries & Translations Not Persisted**
+   - **Evidence:** `components/documents/smart-docs-editor.tsx:79,269` stores AI assist output only in `useState("")` (`aiResult`); refreshing the page loses the summary/translation.
+
+6. **[DATA-03] Credit Metering Uses Mutable `creditsUsed` Counter Instead of Append-Only Ledger + No Monthly Reset**
+   - **Evidence:** `services/billing.service.ts:42-47` increments `Subscription.creditsUsed` directly and never resets `creditsUsed` when `periodEnd` passes.
+
+7. **[DATA-04] Task Extraction Not Linked to Source Doc & No Deduplication**
+   - **Evidence:** `services/task.service.ts:251-287` (`commitOrchestratedTasks`) creates tasks from a goal string, not from a `Document` (`Task` model has no `sourceDocId` or `sourceExcerpt` in `prisma/schema.prisma:178-201`).
+
+8. **[DATA-05] Kanban Drag-and-Drop Does Not Persist Card Ordering**
+   - **Evidence:** `prisma/schema.prisma:178-201` has no `sortOrder` column on `Task`, and `components/tasks/task-board.tsx:480-492` only updates `status` on drop.
+
+### Medium / Dead or Incomplete Features
+9. **[FEAT-01] AI Copilot Threads Cannot Be Renamed or Deleted**
+   - **Evidence:** `app/api/ai/threads/route.ts` only implements `GET` (no `PATCH` or `DELETE`), and `components/ai/copilot-chat.tsx:551-570` only lists and selects threads.
+
+10. **[FEAT-02] Workspace Invites Have No Acceptance Flow & Members Cannot Be Removed**
+    - **Evidence:** `services/workspace.service.ts:184-218` creates `WorkspaceInvite` rows with a `token`, but there is no `/invite/[token]` route or `acceptInvite` action, and no member removal/role-change endpoint.
+
+11. **[FEAT-03] Workflow Studio Failed Steps Are Not Resumable**
+    - **Evidence:** `app/api/workflows/run/route.ts:266-280` marks `WorkflowRun.status = "FAILED"` and refunds all credits, with no resume-from-failed-step capability.
+
+### Medium / Mobile & UX
+12. **[UX-01] Mobile (`375px`) Authenticated App Has No Navigation Drawer**
+    - **Evidence:** `components/layout/sidebar.tsx:56` has `hidden ... md:flex`, and `components/layout/navbar.tsx` has no mobile menu button. Verified via Playwright at `375px`: `navVisible: false` on all 7 authenticated routes (`/`, `/workspace`, `/documents`, `/tasks`, `/copilot`, `/workflows`, `/settings`).
+
+13. **[UX-02] Authenticated Shell Still Uses Legacy `indigo-*` Tokens**
+    - **Evidence:** `components/layout/sidebar.tsx:85,108,131,140`, `components/layout/navbar.tsx:25`, `components/layout/command-palette.tsx:113`, `components/dashboard/overview-view.tsx:129,131,144`, `components/settings/team-billing-panel.tsx:109,155,180,197` use `indigo-*` instead of the "Ledger and Boundary" `brand` / semantic tokens.
+
+14. **[UX-03] `Navbar` Links to `/marketing` Which Immediately Redirects to `/`**
+    - **Evidence:** `components/layout/navbar.tsx:22` links `"Product Tour"` to `/marketing`, and `app/marketing/page.tsx:4` executes `redirect("/")`.
+
+---
+
+## 2. Per-Route & Per-Component Inventory
+
+| Route / Component | Real (Persisted, Server-Validated) | Mock / Static / Dead | Mobile (`375`, `768`, `1440`) |
 | --- | --- | --- | --- |
-| **Smart Docs: create, edit, persist** | Create, edit, persist Markdown docs | **Y** | `actions/document.ts:17-85`, `services/document.service.ts:26-93`, `components/documents/smart-docs-editor.tsx:62-105` |
-| **Smart Docs: version history** | "Versioned Markdown docs" (`components/marketing/interactive-demo.tsx:239`) | **Partial** | `prisma/schema.prisma:132` increments an integer `version` counter (`services/document.service.ts:77`), but there is **no** `DocumentVersion` table, no snapshot storage, and no UI to view/diff/restore previous versions. |
-| **Smart Docs: Private/Public toggle** | Public link toggle & private enforcement | **Partial** | `components/documents/smart-docs-editor.tsx:107-119,239` always renders `<Globe />` even when Private, and there is no public `/docs/[slug]` route to actually view a public document. |
-| **Smart Docs: AI rewrite/summarize/translate/extract tasks** | Inline AI rewrite, summary, translation, action extraction | **Partial** | `app/api/ai/assist/route.ts:13-95` works end-to-end, but UI hardcodes `Translate (NE)` (`components/documents/smart-docs-editor.tsx:268`) instead of a language selector, and `generateAiCompletion` silently falls back to stubbed strings (`lib/ai/providers.ts:69-83`). |
-| **Task Orchestrator: goal to tasks with priority & effort** | AI-powered goal breakdown into prioritized tasks | **Partial (Fake AI)** | `services/task.service.ts:92-129` calls `generateAiCompletion` at line 96, **discards `aiResult.content`**, and always inserts hardcoded `deterministicTaskBreakdown(input.goal)` at line 111. No Zod validation of LLM output, no review step before inserting. |
-| **Kanban: status transitions, persistence, drag & drop** | Kanban board with drag-and-drop | **Partial** | Status transitions via `<select>` persist (`components/tasks/task-board.tsx:96-103,238-253`), but **there is no drag-and-drop** (neither pointer nor keyboard), no empty column states, and `BACKLOG` status exists in schema (`prisma/schema.prisma:292`) without a board column. |
-| **Copilot RAG: `@docs` / `@tasks` attach, server-side workspace-scoped retrieval** | Context-aware RAG with workspace-scoped retrieval | **Y (Retrieval) / Partial (Prompt safety)** | `app/api/ai/chat/route.ts:53-80` fetches docs/tasks with `where: { id, workspaceId }`. However, `buildCopilotSystemPrompt` (`lib/ai/prompts.ts:18-22`) injects raw doc/task content into the system prompt without untrusted-data delimiters or prompt-injection guardrails, and header always claims `"RAG Citations & Memory Active"` (`components/ai/copilot-chat.tsx:261`) even with 0 attachments. |
-| **Copilot RAG: citations derived from retrieved records** | Grounded citations from retrieved records | **Partial** | `app/api/ai/chat/route.ts:146` stores `citationsJson` in DB, **never returns citations in the response** (`X-Thread-Id`, `X-Ai-Provider`, `X-Ai-Tokens` only, lines 155-157). Client (`components/ai/copilot-chat.tsx:99`) only echoes the user's attached `mentions` on the user bubble, not server-verified citations on the assistant message. |
-| **Copilot: Memory Active & Thread Persistence** | "Memory Active" (`components/ai/copilot-chat.tsx:261`) | **Partial** | Server persists `AiThread` & `AiMessage` (`app/api/ai/chat/route.ts:120-149`) and loads last 12 messages when `threadId` is passed (lines 82-100), but UI has **no thread list/switcher** (reloading page loses `threadId`), and history is not truncated by token budget. |
-| **Copilot: UI Scroll / Header Overlap** | Clean chat layout | **N (Bug)** | `components/ai/copilot-chat.tsx:60-65` scrolls smoothly on every message chunk, and layout/scroll container lacks proper flex-min-height / sticky header separation. |
-| **Workflow Studio: save, share, execute multi-step chains** | "Save, share, and execute reusable multi-step AI chains" | **Partial** | Saving works (`services/workflow.service.ts:27-42`), but `stepsJson` is **never executed** — `executeWorkflow` (`services/workflow.service.ts:44-76`) runs a single `generateAiCompletion` on `promptTemplate`, does not stream per-step status, does not record run history, and `isShared` is never checked on read/execute. |
-| **AI Engine: deterministic vs OpenAI/Gemini routing, streaming, abort, error handling** | Multi-model routing, real streaming, abort | **Partial** | `lib/ai/providers.ts:113-244` routes to OpenAI/Gemini/fallback, **but does not actually stream from OpenAI/Gemini** — it awaits full completion, then fakes streaming via `createTextStream` (`lines 246-264`). No `AbortController` support, no request timeouts, no mid-stream error events. UI displays `"Nexus Engine"` instead of `"Deterministic demo engine"` (`components/ai/copilot-chat.tsx:345`). |
-| **Credit Metering: atomicity, refund on failure, quota/rate limits** | Atomic metering & audit trail | **N (Race condition)** | `services/billing.service.ts:36-58` uses **read-then-write** (`sub.creditsUsed + params.credits > sub.monthlyCredits` then `increment`), allowing concurrent requests to overdraft credits. Also `task.service.ts`, `workflow.service.ts`, `api/ai/assist`, and `api/ai/chat` call `generateAiCompletion` **before** checking/consuming credits, and never refund on failure. |
-| **Marketing Claims (SSO, SLA, Audit Export, Seat Slider)** | Enterprise SSO, SLA, audit export, priority RAG indexing | **N (Unimplemented)** | `constants/plans.ts:27-44` claims SSO readiness, SLA, priority RAG indexing, audit export — none exist. Seat slider (`components/marketing/interactive-demo.tsx:109-140`) uses an undocumented `$4/seat` above 5 seats formula. |
-| **Billing Webhook** | Stripe webhook | **N (Critical Vuln)** | `app/api/billing/webhook/route.ts:15-21` **fails open** when `STRIPE_WEBHOOK_SECRET` is unset (`if (env.STRIPE_WEBHOOK_SECRET && ...)`), allowing anyone unauthenticated to upgrade any workspace to `ENTERPRISE`. |
+| `/` (`app/page.tsx`, `MarketingView`, `OverviewView`) | Landing SSR; Overview queries `getWorkspaceOverview` | `InteractivePlayground` uses static `PLAYGROUND_MODES` (labeled `"Simulated preview"`). `PLAN_TIERS` lists Roadmap items. | `0px` overflow at 375/768/1440; `navVisible: false` at 375px when logged in. |
+| `/login`, `/register` (`LoginForm`, `RegisterForm`) | Better Auth email/password sign-in & sign-up; auto-provisions & seeds workspace on register. | None (uses `setTimeout(..., 150)` before `router.push` in `login-form.tsx:37`, `register-form.tsx:55`). | `0px` overflow at 375/768/1440. |
+| `/workspace` (`CreateWorkspaceForm`) | `createWorkspaceAction` (Zod + Prisma). | `maxWorkspaces` entitlement not enforced. | `0px` overflow; no mobile nav drawer at 375px. |
+| `/documents` (`SmartDocsEditor`) | Create, edit, debounced autosave (1200ms), `Cmd/Ctrl+S`, soft delete, `DocumentVersion` list & restore, public `/docs/[slug]`, inline AI assist. | AI `aiResult` summary/translation not persisted; no optimistic `version` conflict check; no "Extract tasks to Board" pipeline from doc. | `0px` overflow; no mobile nav drawer at 375px. |
+| `/tasks` (`TaskBoard`) | CRUD tasks, `previewGoalBreakdownAction` (Zod-validated LLM JSON + fallback), `commitOrchestratedTasksAction`, status transitions. | Drag-and-drop does not persist `sortOrder`; tasks not linked to source `Document`. | `0px` overflow; mobile column tabs work at 375px; no mobile nav drawer. |
+| `/copilot` (`CopilotChat`) | NDJSON streaming, `AbortController` stop, `@doc`/`@task` server-fetched citations, `.md`/`.txt` untrusted attachments, thread list & load. | Thread rename/delete missing; deterministic engine uses `setTimeout(r, 8)` pacing (`lib/ai/providers.ts:164`). | `0px` overflow; collapsible context drawer works; no mobile nav drawer. |
+| `/workflows` (`WorkflowStudio`) | Create workflow, multi-step NDJSON execution, `WorkflowRun` persistence & expandable step drawer (`GET /api/workflows/run`). | Failed runs cannot be resumed from failed step. | `0px` overflow; no mobile nav drawer at 375px. |
+| `/settings` (`TeamBillingPanel`) | Invite creation, `UsageLog` table, `OWNER`-only `resetDemoDataAction`. | `"Switch to Pro/Enterprise"` bypasses payment; invites have no accept UI; no member removal. | `0px` overflow; `UsageLog` scrolls horizontally; no mobile nav drawer. |
 
 ---
 
-## 2. Prisma Queries, Server Actions & Route Handlers Audit
+## 3. Code Search Audit Results
 
-### 2A. Route Handlers & Server Actions
-
-| Handler | Reads/Writes | Auth check | Workspace membership check | Role check | Resource scoped by `workspaceId` (Y/N) |
-| --- | --- | --- | --- | --- | --- |
-| `POST /api/auth/[...all]` (`app/api/auth/[...all]/route.ts:21`) | Auth/Session | N/A (public) | N/A | N/A | N/A |
-| `GET /api/auth/[...all]` (`app/api/auth/[...all]/route.ts:9`) | Auth/Session | N/A (public) | N/A | N/A | N/A |
-| `GET /api/workspaces` (`app/api/workspaces/route.ts:12`) | Reads workspaces | Y (`getCurrentUser`) | Y (`memberships: { some: { userId } }`) | N/A (user's own) | Y |
-| `POST /api/workspaces` (`app/api/workspaces/route.ts:35`) | Writes workspace | Y (`getCurrentUser`) | N/A (creates new) | N/A (creates OWNER) | Y |
-| `POST /api/ai/chat` (`app/api/ai/chat/route.ts:15`) | Reads docs/tasks/thread, Writes thread/messages/usage | Y (`getCurrentUser`) | Y (`requireWorkspacePermission`) | Y (`ai:execute`) | Y (`findFirst` with `workspaceId`) |
-| `POST /api/ai/assist` (`app/api/ai/assist/route.ts:13`) | Writes usageLog/subscription | Y (`getCurrentUser`) | Y (`requireWorkspacePermission`) | Y (`ai:execute`) | Y |
-| `POST /api/billing/webhook` (`app/api/billing/webhook/route.ts:13`) | Writes subscription | **N (FAILS OPEN if secret unset)** | N/A (webhook) | N/A (webhook) | **N (accepts arbitrary `workspaceId` unauthenticated when secret unset)** |
-| `createWorkspaceAction` (`actions/workspace.ts:17`) | Writes workspace | Y | N/A (creates new) | N/A | Y |
-| `inviteMemberAction` (`actions/workspace.ts:46`) | Writes invite/activityLog | Y | Y | Y (`members:manage`) | Y |
-| `createDocumentAction` (`actions/document.ts:17`) | Writes document/activityLog | Y | Y | Y (`content:write`) | Y |
-| `updateDocumentAction` (`actions/document.ts:52`) | Reads/Writes document | Y | Y | Y (`content:write`) | **Partial** (`findFirst({ id, workspaceId })` then `update({ where: { id } })` — TOCTOU) |
-| `deleteDocumentAction` (`actions/document.ts:87`) | Writes document | Y | Y | Y (`content:write`) | Y (`deleteMany({ id, workspaceId })`) — **Missing Zod validation** |
-| `createTaskAction` (`actions/task.ts:21`) | Writes task/activityLog | Y | Y | Y (`content:write`) | Y |
-| `updateTaskAction` (`actions/task.ts:51`) | Reads/Writes task | Y | Y | Y (`content:write`) | **Partial** (`findFirst({ id, workspaceId })` then `update({ where: { id } })`) |
-| `deleteTaskAction` (`actions/task.ts:81`) | Writes task | Y | Y | Y (`content:write`) | Y (`deleteMany({ id, workspaceId })`) — **Missing Zod validation** |
-| `breakdownGoalAction` (`actions/task.ts:98`) | Writes tasks/usage/activity | Y | Y | Y (`ai:execute`) | Y |
-| `createWorkflowAction` (`actions/workflow.ts:13`) | Writes workflow | Y | Y | Y (`content:write`) | Y |
-| `runWorkflowAction` (`actions/workflow.ts:49`) | Reads/Writes workflow/usage | Y | Y | Y (`ai:execute`) | **Partial** (`findFirst` with `workspaceId`, then `update({ where: { id } })`; `isShared` ignored) |
-| `upgradePlanAction` (`actions/billing.ts:10`) | Writes subscription | Y | Y | Y (`billing:manage`) | Y |
-
-### 2B. Every Prisma Query in `services/` and `lib/`
-
-Flagged **`N`** or **`Partial`** items:
-1. `services/workspace.service.ts:61-72` — `getWorkspaces()`: `prisma.workspace.findMany()` with **NO `userId` or `workspaceId` scope** (unused export, dangerous if called).
-2. `services/workspace.service.ts:51-59` — `createWorkspace()`: unauthenticated helper creating orphan workspace without owner.
-3. `services/workspace.service.ts:236-242` — `updateWorkspace(id)` & `deleteWorkspace(id)`: `prisma.workspace.update({ where: { id } })` / `delete({ where: { id } })` with **NO membership/role check inside service** (flagged **N**).
-4. `services/document.service.ts:70-79` — `updateDocument()`: reads with `findFirst({ id, workspaceId })`, then writes with `prisma.document.update({ where: { id: existing.id } })` instead of atomic `updateMany({ where: { id, workspaceId } })`.
-5. `services/task.service.ts:67-83` — `updateTask()`: reads with `findFirst({ id, workspaceId })`, then writes with `prisma.task.update({ where: { id: existing.id } })` instead of atomic `updateMany({ where: { id, workspaceId } })`.
-6. `services/workflow.service.ts:71-74` — `executeWorkflow()`: `prisma.aiWorkflow.update({ where: { id: workflow.id } })` without `workspaceId` in `where`.
-7. `services/billing.service.ts:41-45` — `checkAndConsumeCredits()`: `prisma.subscription.update({ where: { id: sub.id } })` after non-atomic read check (`sub.creditsUsed + params.credits > sub.monthlyCredits`).
-8. `services/billing.service.ts:68-75` — `upgradeWorkspacePlan()`: `prisma.subscription.update({ where: { id: sub.id } })`.
-9. `lib/auth/auth.ts:135` — `prisma.user.findUnique({ where: { id: session.userId } })` (User-scoped, OK).
-10. `services/authz.service.ts:8` — `prisma.membership.findUnique({ where: { userId_workspaceId: { userId, workspaceId } } })` (Composite key, OK).
+- **`TODO` / `FIXME` / `console.log` / `Math.random`:** `0` occurrences in `app/`, `components/`, `services/`, `actions/`, `lib/`.
+- **`setTimeout` occurrences:**
+  - UI copy-feedback timers (`1500ms`/`1800ms`) in `workflow-studio.tsx:179`, `markdown-renderer.tsx:43`, `copilot-chat.tsx:322`.
+  - Auth redirect settle delay in `login-form.tsx:37`, `register-form.tsx:55`.
+  - Debounced autosave (`1200ms`) in `smart-docs-editor.tsx:155`.
+  - Deterministic stream pacing (`8ms`) in `lib/ai/providers.ts:164,521`.
+- **Unauthenticated API routes / actions:** Only intentionally public routes: `/api/auth/[...all]`, `/api/health`, `/api/billing/webhook` (fails closed `503` when `STRIPE_WEBHOOK_SECRET` unset, `401` on bad signature).
+- **Direct `prisma.*` outside `services/`:** `app/api/ai/chat/route.ts`, `app/api/ai/threads/route.ts`, `app/api/workflows/run/route.ts`, `app/api/health/route.ts`, `lib/auth/auth.ts`.
 
 ---
 
-## 3. Infrastructure, Secrets & Security Posture
+## 4. Pro / Upgrade UI Elements Inventory
 
-- **`.env.example` completeness:** **Incomplete.** `.env` and `prisma.config.ts` use `DIRECT_URL`, and `lib/auth/auth.ts` references `BETTER_AUTH_URL`, `VERCEL_URL`, `VERCEL_PROJECT_PRODUCTION_URL`, but `DIRECT_URL` and `BETTER_AUTH_URL` are missing from `.env.example` and `lib/env.ts`.
-- **Secrets in git history:** Checked `git log --all --full-history -- ".env*" "*.db"` and searched for `sk-`, `AIza`, `re_`. `.env` and `dev.db` were **not** committed to git history; only `.env.example` was committed.
-- **Security headers (`next.config.ts:8-22`):** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` are present. **Missing:** `Content-Security-Policy` (including `frame-ancestors 'none'`).
-- **CORS:** Next.js App Router default (same-origin); no permissive `Access-Control-Allow-Origin: *` headers found.
-- **Cookie flags & Session expiry (`lib/auth/auth.ts:63-75`):**
-  - `expiresIn: 60 * 60 * 24 * 7` (7 days), `updateAge: 60 * 60 * 24` (24h).
-  - `useSecureCookies: process.env.NODE_ENV === "production"` (Better Auth sets `httpOnly: true` and `sameSite: "lax"` by default).
-  - **Issue:** `resolveTrustedOrigins` (`lib/auth/auth.ts:31-39`) trusts **any** `*.vercel.app` origin (`reqOrigin.endsWith(".vercel.app")`), which is overly broad and weakens CSRF/origin protection.
-- **CSRF posture of Server Actions:** Next.js Server Actions enforce `Origin` vs `Host` header checks by default; however, `deleteDocumentAction` and `deleteTaskAction` lack Zod validation.
-- **Rate limiting (`lib/rate-limit.ts`):**
-  - In-memory `Map` (single-instance only; documented limitation on serverless).
-  - Applied to `POST /api/auth/[...all]` (15/min by `x-forwarded-for` IP), `POST /api/ai/chat` (20/min per user), `POST /api/ai/assist` (20/min per user).
-  - **Missing:** Per-workspace rate limiting on AI endpoints, and rate limiting on AI Server Actions (`breakdownGoalAction`, `runWorkflowAction`).
-- **Logging (`lib/prisma/client.ts:17`):** Prisma logs `"query"` in all environments, which can leak prompt/user data in production logs. `logger.ts` lacks request IDs.
+| Location | UI Element | Current Behavior |
+| --- | --- | --- |
+| `components/marketing/interactive-demo.tsx:109-197` | `PricingSection` (Starter $0, Pro $24, Enterprise $99 + seat slider) | Links to `/register`. Lists Roadmap items (`priority RAG indexing`, `SSO (Roadmap)`, `SLA (Roadmap)`, `CSV export`). |
+| `components/settings/team-billing-panel.tsx:188-237` | `"Switch to Starter/Pro/Enterprise"` buttons | Calls `upgradePlanAction` (`OWNER`-only) and immediately mutates `Subscription.tier` & `monthlyCredits` in DB with no payment provider or `"Billing not enabled"` notice. |
+| `components/layout/sidebar.tsx:85-87,126-150` | `{tier}` badge & `AI Credits` progress bar | Displays `creditsUsed / monthlyCredits` and links to `/settings`. |
+| `constants/plans.ts:1-48` | `PLAN_TIERS` (`maxMembers`, `maxWorkspaces`, `monthlyCredits`) | Only `monthlyCredits` is enforced in `billing.service.ts`; `maxMembers` and `maxWorkspaces` are not enforced. |
