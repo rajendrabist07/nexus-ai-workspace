@@ -88,10 +88,12 @@ model Workspace {
   projects     Project[]
   tasks        Task[]
   aiThreads    AiThread[]
-  workflows    AiWorkflow[]
-  subscription Subscription?
-  usageLogs    UsageLog[]
-  activityLogs ActivityLog[]
+  workflows         AiWorkflow[]
+  subscription      Subscription?
+  usageLogs         UsageLog[]
+  creditLedger      CreditLedger[]
+  documentArtifacts DocumentArtifact[]
+  activityLogs      ActivityLog[]
 }
 
 model Membership {
@@ -137,9 +139,11 @@ model Document {
   workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   workspaceId String
   author      User              @relation("DocumentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
-  authorId    String
-  versions    DocumentVersion[]
-  createdAt   DateTime          @default(now())
+  authorId       String
+  versions       DocumentVersion[]
+  artifacts      DocumentArtifact[]
+  extractedTasks Task[]             @relation("TaskSourceDoc")
+  createdAt      DateTime           @default(now())
   updatedAt   DateTime          @updatedAt
 
   @@index([workspaceId])
@@ -159,6 +163,23 @@ model DocumentVersion {
   createdAt  DateTime @default(now())
 
   @@index([documentId])
+}
+
+model DocumentArtifact {
+  id             String    @id @default(cuid())
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspaceId    String
+  document       Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  documentId     String
+  kind           String
+  targetLanguage String?
+  content        String
+  model          String
+  createdById    String
+  createdAt      DateTime  @default(now())
+
+  @@index([workspaceId])
+  @@index([documentId, createdAt])
 }
 
 model Project {
@@ -185,6 +206,10 @@ model Task {
   estimatedHours Float?
   aiGenerated    Boolean      @default(false)
   tags           String       @default("")
+  sortOrder      Float        @default(0)
+  sourceDocId    String?
+  sourceDoc      Document?    @relation("TaskSourceDoc", fields: [sourceDocId], references: [id], onDelete: SetNull)
+  sourceExcerpt  String?
   workspace      Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   workspaceId    String
   project        Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
@@ -195,9 +220,11 @@ model Task {
   updatedAt      DateTime     @updatedAt
 
   @@index([workspaceId])
+  @@index([workspaceId, status, sortOrder])
   @@index([projectId])
   @@index([assigneeId])
   @@index([status])
+  @@index([sourceDocId])
 }
 
 model AiThread {
@@ -250,17 +277,18 @@ model AiWorkflow {
 }
 
 model WorkflowRun {
-  id           String     @id @default(cuid())
-  workflow     AiWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
-  workflowId   String
-  workspaceId  String
-  userId       String
-  status       String     @default("RUNNING")
-  input        String
-  outputsJson  String     @default("[]")
-  creditsUsed  Int        @default(0)
-  errorMessage String?
-  createdAt    DateTime   @default(now())
+  id              String     @id @default(cuid())
+  workflow        AiWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  workflowId      String
+  workspaceId     String
+  userId          String
+  status          String     @default("RUNNING")
+  input           String
+  outputsJson     String     @default("[]")
+  creditsUsed     Int        @default(0)
+  failedStepIndex Int?
+  errorMessage    String?
+  createdAt       DateTime   @default(now())
 
   @@index([workflowId])
   @@index([workspaceId])
@@ -298,6 +326,22 @@ model UsageLog {
   @@index([workspaceId])
   @@index([userId])
   @@index([createdAt])
+}
+
+model CreditLedger {
+  id           String    @id @default(cuid())
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspaceId  String
+  userId       String
+  usageLogId   String?
+  entryType    String
+  amount       Int
+  balanceAfter Int
+  reason       String
+  createdAt    DateTime  @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([usageLogId])
 }
 
 model ActivityLog {
