@@ -10,18 +10,24 @@ export async function ensureSubscription(workspaceId: string) {
   const periodEnd = new Date(periodStart);
   periodEnd.setMonth(periodEnd.getMonth() + 1);
 
-  return prisma.subscription.upsert({
-    where: { workspaceId },
-    update: {},
-    create: {
-      workspaceId,
-      tier: "FREE",
-      status: "ACTIVE",
-      monthlyCredits: PLAN_TIERS.FREE.monthlyCredits,
-      creditsUsed: 0,
-      periodStart,
-      periodEnd,
-    },
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT set_config('app.workspace_id', ${workspaceId}, true)
+    `;
+
+    return tx.subscription.upsert({
+      where: { workspaceId },
+      update: {},
+      create: {
+        workspaceId,
+        tier: "FREE",
+        status: "ACTIVE",
+        monthlyCredits: PLAN_TIERS.FREE.monthlyCredits,
+        creditsUsed: 0,
+        periodStart,
+        periodEnd,
+      },
+    });
   });
 }
 
@@ -39,6 +45,38 @@ export async function reserveCredits(params: {
   await ensureSubscription(params.workspaceId);
 
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT set_config('app.workspace_id', ${params.workspaceId}, true)
+    `;
+
+    // Monthly rollover if billing period has elapsed
+    const subSnapshot = await tx.subscription.findUnique({
+      where: { workspaceId: params.workspaceId },
+    });
+    if (subSnapshot && subSnapshot.periodEnd <= new Date()) {
+      const nextStart = new Date();
+      const nextEnd = new Date(nextStart);
+      nextEnd.setMonth(nextEnd.getMonth() + 1);
+      await tx.subscription.update({
+        where: { workspaceId: params.workspaceId },
+        data: {
+          creditsUsed: 0,
+          periodStart: nextStart,
+          periodEnd: nextEnd,
+        },
+      });
+      await tx.creditLedger?.create?.({
+        data: {
+          workspaceId: params.workspaceId,
+          userId: params.userId,
+          entryType: "GRANT",
+          amount: subSnapshot.monthlyCredits,
+          balanceAfter: subSnapshot.monthlyCredits,
+          reason: "Monthly quota rollover",
+        },
+      });
+    }
+
     const updatedRows = await tx.$executeRaw`
       UPDATE "Subscription"
       SET "creditsUsed" = "creditsUsed" + ${params.credits}, "updatedAt" = NOW()
@@ -49,6 +87,14 @@ export async function reserveCredits(params: {
     if (updatedRows !== 1) {
       throw new AppError("QUOTA_EXCEEDED", 402, MESSAGES.AI.QUOTA_EXCEEDED);
     }
+
+    const updatedSub = await tx.subscription.findUnique({
+      where: { workspaceId: params.workspaceId },
+    });
+    const balanceAfter = Math.max(
+      0,
+      (updatedSub?.monthlyCredits ?? 0) - (updatedSub?.creditsUsed ?? 0),
+    );
 
     const usageLog = await tx.usageLog.create({
       data: {
@@ -62,6 +108,18 @@ export async function reserveCredits(params: {
       },
     });
 
+    await tx.creditLedger?.create?.({
+      data: {
+        workspaceId: params.workspaceId,
+        userId: params.userId,
+        usageLogId: usageLog.id,
+        entryType: "SPEND",
+        amount: -params.credits,
+        balanceAfter,
+        reason: params.action,
+      },
+    });
+
     return usageLog;
   });
 }
@@ -72,17 +130,22 @@ export async function finalizeCredits(params: {
   model: string;
   tokens: number;
 }) {
-  return prisma.usageLog.updateMany({
-    where: {
-      id: params.usageLogId,
-      workspaceId: params.workspaceId,
-      status: "RESERVED",
-    },
-    data: {
-      model: params.model,
-      tokens: params.tokens,
-      status: "COMPLETED",
-    },
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT set_config('app.workspace_id', ${params.workspaceId}, true)
+    `;
+    return tx.usageLog.updateMany({
+      where: {
+        id: params.usageLogId,
+        workspaceId: params.workspaceId,
+        status: "RESERVED",
+      },
+      data: {
+        model: params.model,
+        tokens: params.tokens,
+        status: "COMPLETED",
+      },
+    });
   });
 }
 
@@ -92,6 +155,10 @@ export async function refundCredits(params: {
   credits?: number;
 }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT set_config('app.workspace_id', ${params.workspaceId}, true)
+    `;
+
     const claimed = await tx.usageLog.updateMany({
       where: {
         id: params.usageLogId,
@@ -116,6 +183,26 @@ export async function refundCredits(params: {
         SET "creditsUsed" = GREATEST(0, "creditsUsed" - ${refundAmount}), "updatedAt" = NOW()
         WHERE "workspaceId" = ${params.workspaceId}
       `;
+
+      const updatedSub = await tx.subscription.findUnique({
+        where: { workspaceId: params.workspaceId },
+      });
+      const balanceAfter = Math.max(
+        0,
+        (updatedSub?.monthlyCredits ?? 0) - (updatedSub?.creditsUsed ?? 0),
+      );
+
+      await tx.creditLedger?.create?.({
+        data: {
+          workspaceId: params.workspaceId,
+          userId: log?.userId ?? "system",
+          usageLogId: params.usageLogId,
+          entryType: "REFUND",
+          amount: refundAmount,
+          balanceAfter,
+          reason: `Refund: ${log?.action ?? "AI_ERROR"}`,
+        },
+      });
     }
 
     return log;
@@ -145,8 +232,13 @@ export async function checkAndConsumeCredits(params: {
     tokens: params.tokens,
   });
 
-  return prisma.subscription.findUnique({
-    where: { workspaceId: params.workspaceId },
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT set_config('app.workspace_id', ${params.workspaceId}, true)
+    `;
+    return tx.subscription.findUnique({
+      where: { workspaceId: params.workspaceId },
+    });
   });
 }
 
@@ -162,13 +254,37 @@ export async function upgradeWorkspacePlan(
   const plan = PLAN_TIERS[tier];
   await ensureSubscription(workspaceId);
 
-  return prisma.subscription.update({
-    where: { workspaceId },
-    data: {
-      tier,
-      monthlyCredits: plan.monthlyCredits,
-      status: "ACTIVE",
-    },
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT set_config('app.workspace_id', ${workspaceId}, true)
+    `;
+
+    const updated = await tx.subscription.update({
+      where: { workspaceId },
+      data: {
+        tier,
+        monthlyCredits: plan.monthlyCredits,
+        status: "ACTIVE",
+      },
+    });
+
+    const balanceAfter = Math.max(
+      0,
+      updated.monthlyCredits - updated.creditsUsed,
+    );
+
+    await tx.creditLedger?.create?.({
+      data: {
+        workspaceId,
+        userId: actorUserId ?? "webhook",
+        entryType: "GRANT",
+        amount: plan.monthlyCredits,
+        balanceAfter,
+        reason: `Plan switched to ${plan.name}`,
+      },
+    });
+
+    return updated;
   });
 }
 
@@ -181,13 +297,18 @@ export async function getBillingSummary(
   }
   try {
     const subscription = await ensureSubscription(workspaceId);
-    const logs = await prisma.usageLog.findMany({
-      where: { workspaceId },
-      orderBy: { createdAt: "desc" },
-      take: 25,
-      include: {
-        user: { select: { name: true, email: true } },
-      },
+    const logs = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        SELECT set_config('app.workspace_id', ${workspaceId}, true)
+      `;
+      return tx.usageLog.findMany({
+        where: { workspaceId },
+        orderBy: { createdAt: "desc" },
+        take: 25,
+        include: {
+          user: { select: { name: true, email: true } },
+        },
+      });
     });
     return { subscription, logs };
   } catch (error) {

@@ -3,6 +3,10 @@ import { prisma } from "@/lib/prisma/client";
 import { PLAN_TIERS } from "@/constants/plans";
 import { logger } from "@/lib/logger";
 import { requireWorkspaceRole } from "@/services/authz.service";
+import {
+  assertCanAddMember,
+  assertCanCreateWorkspace,
+} from "@/lib/entitlements";
 import type {
   CreateWorkspaceInput,
   UpdateWorkspaceInput,
@@ -12,6 +16,7 @@ export async function createWorkspaceForUser(
   userId: string,
   data: CreateWorkspaceInput,
 ) {
+  await assertCanCreateWorkspace(userId);
   const periodStart = new Date();
   const periodEnd = new Date(periodStart);
   periodEnd.setMonth(periodEnd.getMonth() + 1);
@@ -35,6 +40,15 @@ export async function createWorkspaceForUser(
           creditsUsed: 0,
           periodStart,
           periodEnd,
+        },
+      },
+      creditLedger: {
+        create: {
+          userId,
+          entryType: "GRANT",
+          amount: PLAN_TIERS.FREE.monthlyCredits,
+          balanceAfter: PLAN_TIERS.FREE.monthlyCredits,
+          reason: "Workspace initial grant (Starter)",
         },
       },
       activityLogs: {
@@ -188,6 +202,7 @@ export async function inviteWorkspaceMember(
   role: "ADMIN" | "MEMBER" | "VIEWER",
 ) {
   await requireWorkspaceRole(invitedByUserId, workspaceId, "ADMIN");
+  await assertCanAddMember(workspaceId);
 
   const token = crypto.randomBytes(24).toString("hex");
   const expiresAt = new Date();

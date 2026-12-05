@@ -1,5 +1,6 @@
 "use server";
 
+import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth-session";
 import {
@@ -84,18 +85,23 @@ export async function inviteMemberAction(input: {
   }
 }
 
+const resetDemoSchema = z.object({
+  workspaceId: z.string().min(1),
+});
+
 export async function resetDemoDataAction(workspaceId: string) {
   const user = await getCurrentUser();
   if (!user) {
     return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
   }
-  if (!workspaceId || typeof workspaceId !== "string") {
+  const parsed = resetDemoSchema.safeParse({ workspaceId });
+  if (!parsed.success) {
     return { success: false, error: MESSAGES.GENERIC.VALIDATION_FAILED };
   }
 
   try {
-    await requireWorkspaceRole(user.id, workspaceId, "OWNER");
-    await resetDemoWorkspaceData(workspaceId, user.id);
+    await requireWorkspaceRole(user.id, parsed.data.workspaceId, "OWNER");
+    await resetDemoWorkspaceData(parsed.data.workspaceId, user.id);
     revalidatePath("/");
     revalidatePath("/documents");
     revalidatePath("/tasks");
