@@ -1,6 +1,5 @@
 import Link from "next/link";
 import {
-  Activity,
   ArrowUpRight,
   Bot,
   CheckCircle2,
@@ -10,6 +9,7 @@ import {
   Workflow,
 } from "lucide-react";
 import StatCard from "@/components/dashboard/stat-card";
+import { RecentActivityFeed } from "@/components/dashboard/recent-activity-feed";
 import { getWorkspaceOverview } from "@/services/workspace.service";
 
 interface OverviewViewProps {
@@ -139,34 +139,10 @@ export async function OverviewView({ activeWorkspace }: OverviewViewProps) {
           </div>
         </div>
 
-        <div className="bg-card border-border rounded-xl border p-6">
-          <div className="mb-4 flex items-center gap-2">
-            <Activity className="text-brand h-4 w-4" />
-            <h2 className="text-base font-semibold">Recent Activity</h2>
-          </div>
-
-          {!overview || overview.recentActivity.length === 0 ? (
-            <p className="text-muted-foreground text-xs leading-relaxed">
-              No workspace events recorded yet. Create a document, orchestrate a
-              task, or run an AI workflow to populate your audit stream.
-            </p>
-          ) : (
-            <ul className="space-y-3">
-              {overview.recentActivity.map((log) => (
-                <li
-                  key={log.id}
-                  className="border-border border-b pb-2.5 text-xs last:border-b-0 last:pb-0"
-                >
-                  <p className="font-medium">{log.action.replace(/_/g, " ")}</p>
-                  <p className="text-muted-foreground mt-0.5">
-                    {log.user?.name ?? log.user?.email ?? "System"} •{" "}
-                    {new Date(log.createdAt).toLocaleDateString()}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <RecentActivityFeed
+          workspaceId={activeWorkspace?.id ?? null}
+          initialLogs={overview?.recentActivity ?? []}
+        />
       </div>
     </div>
   );

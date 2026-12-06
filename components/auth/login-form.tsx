@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 import { signIn } from "@/lib/auth-client";
 import { BrandLogo } from "@/components/shared/brand-logo";
+import { DemoLoginButton } from "@/components/auth/demo-login-button";
 
 export default function LoginForm() {
   const router = useRouter();
@@ -162,6 +163,19 @@ export default function LoginForm() {
               )}
             </button>
           </form>
+
+          <div className="my-5 flex items-center gap-3">
+            <div className="bg-border h-px flex-1" />
+            <span className="text-muted-foreground font-mono text-[10px] uppercase">
+              Evaluator Access
+            </span>
+            <div className="bg-border h-px flex-1" />
+          </div>
+
+          <DemoLoginButton
+            label="One-Click Demo / Recruiter Access"
+            className="border-border bg-secondary/70 hover:border-brand/60 hover:bg-accent flex w-full items-center justify-center gap-2 rounded-lg border py-2.5 text-xs font-semibold transition disabled:opacity-60"
+          />
 
           <p className="text-muted-foreground mt-6 text-center text-xs">
             Don&apos;t have an account?{" "}

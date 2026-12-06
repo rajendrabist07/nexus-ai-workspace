@@ -9,6 +9,7 @@ import {
   InteractivePlayground,
   PricingSection,
 } from "@/components/marketing/interactive-demo";
+import { DemoLoginButton } from "@/components/auth/demo-login-button";
 
 const COMPARISON_ROWS = [
   {
@@ -572,20 +573,19 @@ export function MarketingView() {
         <section className="bg-ledger-grid border-border bg-card/40 mx-auto flex max-w-4xl flex-col items-center rounded-xl border px-6 py-14 text-center sm:px-10">
           <span className="border-border bg-secondary text-brand inline-flex items-center gap-2 rounded-md border px-3 py-1 font-mono text-xs font-medium">
             <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Multimodal Vision & OCR • Full-Context @RAG • PDF Reports</span>
+            <span>Universal Context Ingestion &amp; Multimodal Tokenization</span>
           </span>
 
           <h1 className="mt-6 text-4xl font-bold tracking-tight sm:text-6xl">
-            Replace tool fatigue with one{" "}
-            <span className="text-brand">Multimodal AI Workspace</span>
+            Replace tool fatigue with an Enterprise{" "}
+            <span className="text-brand">Multimodal AI Workspace</span>.
           </h1>
 
           <p className="text-muted-foreground mt-5 max-w-2xl text-base leading-relaxed sm:text-lg">
-            Unify Multimodal Vision & OCR (images, PDFs, DOCX, code), Context-Aware{" "}
-            <code className="text-foreground font-mono text-sm">@doc</code> /{" "}
-            <code className="text-foreground font-mono text-sm">@task</code> Copilot,
-            One-Click Downloadable PDF & Code Review Reports, and AI-Powered Smart
-            Docs & Kanban Automation inside one tenant-isolated workspace.
+            Unify multimodal tokenization and universal context ingestion,
+            leverage context-aware copilot resolution, deploy atomic artifact
+            generation, and govern automated domain-driven workflows inside one
+            tenant-isolated ecosystem.
           </p>
 
           <div className="mt-8 flex flex-wrap justify-center gap-3">
@@ -593,15 +593,28 @@ export function MarketingView() {
               href="/register"
               className="bg-brand text-brand-foreground inline-flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-semibold transition hover:opacity-90"
             >
-              <span>Create Free Workspace</span>
+              <span>Launch Workspace</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
-            <Link
-              href="/login"
-              className="border-border bg-card hover:bg-accent inline-flex items-center gap-2 rounded-lg border px-6 py-3 text-sm font-semibold transition"
-            >
-              <span>Sign In to Workspace</span>
-            </Link>
+            <DemoLoginButton
+              label="Live Demo Login"
+              className="border-border bg-card hover:border-brand/60 hover:bg-accent inline-flex items-center gap-2 rounded-lg border px-6 py-3 text-sm font-semibold transition disabled:opacity-60"
+            />
+          </div>
+
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            {[
+              "Tenant-Isolated",
+              "Zero-Hallucination Grounding",
+              "Real-Time Sync",
+            ].map((badge) => (
+              <span
+                key={badge}
+                className="border-border/80 bg-secondary/60 text-muted-foreground rounded-full border px-3 py-1 font-mono text-[11px]"
+              >
+                {badge}
+              </span>
+            ))}
           </div>
         </section>
 

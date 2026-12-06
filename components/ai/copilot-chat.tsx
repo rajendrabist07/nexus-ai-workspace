@@ -41,7 +41,7 @@ import {
   SUPPORTED_ACCEPT_ATTR,
   type AiAttachmentInput,
 } from "@/lib/validations/ai";
-import { parseUploadedFile } from "@/lib/file-parser";
+import { parseUploadedFileAsChunks } from "@/lib/file-parser";
 import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
 import { ExportToolbar } from "@/components/ai/export-toolbar";
 
@@ -113,6 +113,11 @@ export function CopilotChat({
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [attachingFiles, setAttachingFiles] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    fileName: string;
+    percent: number;
+    stage: string;
+  } | null>(null);
 
   // Inline @mention popover state
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -274,20 +279,47 @@ export function CopilotChat({
   async function processFiles(files: File[]) {
     if (files.length === 0) return;
 
-    if (attachments.length + files.length > MAX_ATTACHMENTS) {
+    const remainingSlots = MAX_ATTACHMENTS - attachments.length;
+    if (remainingSlots <= 0) {
       toast.error(`Maximum ${MAX_ATTACHMENTS} attachments allowed per message.`);
       return;
     }
 
     setAttachingFiles(true);
     try {
+      let slotsLeft = remainingSlots;
       for (const file of files) {
+        if (slotsLeft <= 0) {
+          toast.error(`Maximum ${MAX_ATTACHMENTS} attachment slots reached.`);
+          break;
+        }
         try {
-          const parsed = await parseUploadedFile(file);
+          const parsedChunks = await parseUploadedFileAsChunks(
+            file,
+            slotsLeft,
+            (progress) => {
+              setUploadProgress({
+                fileName: file.name,
+                percent: progress.percent,
+                stage: progress.stage,
+              });
+            },
+          );
           setAttachments((prev) => {
-            if (prev.some((a) => a.name === parsed.name)) return prev;
-            return [...prev, parsed];
+            const next = [...prev];
+            for (const item of parsedChunks) {
+              if (!next.some((a) => a.name === item.name) && next.length < MAX_ATTACHMENTS) {
+                next.push(item);
+              }
+            }
+            return next;
           });
+          slotsLeft -= parsedChunks.length;
+          if (parsedChunks.length > 1) {
+            toast.success(
+              `Attached "${file.name}" across ${parsedChunks.length} context chunks`,
+            );
+          }
         } catch (err) {
           toast.error(
             err instanceof Error ? err.message : `Failed to attach "${file.name}"`,
@@ -296,6 +328,7 @@ export function CopilotChat({
       }
     } finally {
       setAttachingFiles(false);
+      setUploadProgress(null);
     }
   }
 
@@ -1007,6 +1040,23 @@ export function CopilotChat({
                   </span>
                 </button>
               ))}
+            </div>
+          )}
+
+          {uploadProgress && (
+            <div className="border-border bg-secondary/60 mb-2.5 rounded-lg border px-3 py-2 text-[11px]">
+              <div className="flex items-center justify-between font-mono">
+                <span className="truncate font-medium">
+                  {uploadProgress.fileName} — {uploadProgress.stage}
+                </span>
+                <span>{uploadProgress.percent}%</span>
+              </div>
+              <div className="bg-muted mt-1.5 h-1.5 w-full overflow-hidden rounded-full">
+                <div
+                  className="bg-brand h-full transition-all duration-150"
+                  style={{ width: `${uploadProgress.percent}%` }}
+                />
+              </div>
             </div>
           )}
 

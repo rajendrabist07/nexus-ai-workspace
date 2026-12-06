@@ -3,7 +3,11 @@ import { inferDocumentTitle, shouldAutoInferTitle } from "../lib/document-utils"
 import { buildCopilotSystemPrompt } from "../lib/ai/prompts";
 import { generateAiCompletion } from "../lib/ai/providers";
 import { aiChatRequestSchema } from "../lib/validations/ai";
-import { extractDocxTextFromBytes, extractPdfTextFromBytes } from "../lib/file-parser";
+import {
+  extractDocxTextFromBytes,
+  extractPdfTextFromBytes,
+  splitTextIntoAttachmentChunks,
+} from "../lib/file-parser";
 import { extractPrimaryCodeOrRaw, markdownToPrintableHtml } from "../lib/export-report";
 
 vi.mock("@/lib/prisma/client", () => ({
@@ -11,12 +15,18 @@ vi.mock("@/lib/prisma/client", () => ({
     workspace: {
       delete: vi.fn().mockResolvedValue({ id: "ws_1" }),
     },
+    activityLog: {
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
   },
 }));
 
 vi.mock("@/services/authz.service", () => ({
   requireWorkspaceRole: vi.fn(async (_userId: string, _wsId: string, role: string) => {
     if (role === "OWNER" && _userId === "member_user") {
+      throw new Error("Insufficient workspace role");
+    }
+    if (role === "ADMIN" && _userId === "member_user") {
       throw new Error("Insufficient workspace role");
     }
   }),
@@ -246,5 +256,40 @@ describe("Deliverable PDF & Code Export", () => {
     );
     expect(extracted.extension).toBe("py");
     expect(extracted.text).toContain("def hello():");
+  });
+});
+
+describe("Chunked PDF Ingestion & Activity Log Sync", () => {
+  it("extracts hex-encoded PDF strings and splits large PDF text into bounded chunks", async () => {
+    const hexPdf = new TextEncoder().encode(
+      "%PDF-1.4\nstream\nBT\n<4E65787573> Tj\nET\nendstream",
+    );
+    await expect(extractPdfTextFromBytes(hexPdf)).resolves.toContain("Nexus");
+
+    const largeText = Array.from({ length: 20 }, (_, i) => `Section ${i}: ${"x".repeat(400)}`).join("\n");
+    const chunks = splitTextIntoAttachmentChunks(largeText, 2500, 4);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.length).toBeLessThanOrEqual(4);
+    for (const c of chunks) {
+      expect(c.length).toBeLessThanOrEqual(2600);
+    }
+  });
+
+  it("enforces RBAC on deleting and clearing workspace activity logs", async () => {
+    const { deleteActivityLog, clearWorkspaceActivityLogs } = await import(
+      "../services/workspace.service"
+    );
+    const { prisma } = await import("@/lib/prisma/client");
+
+    await expect(deleteActivityLog("member_user", "ws_1", "log_1")).resolves.toEqual({
+      count: 1,
+    });
+    expect(prisma.activityLog.deleteMany).toHaveBeenCalledWith({
+      where: { id: "log_1", workspaceId: "ws_1" },
+    });
+
+    await expect(clearWorkspaceActivityLogs("member_user", "ws_1")).rejects.toThrow(
+      "Insufficient workspace role",
+    );
   });
 });

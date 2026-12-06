@@ -234,23 +234,27 @@ export function FaqAccordion() {
 export function FeatureBento() {
   const features = [
     {
-      title: "Multimodal Vision & OCR Engine",
-      desc: "Paste or drop book photos, handwritten notes, diagrams, PDFs, DOCX, CSV, JSON, and code files for instant OCR, visual debugging, and deep analysis.",
+      title: "Universal Context Ingestion",
+      desc: "Ingest arbitrary data structures—from structured technical specifications to unstructured visual streams and raw codebases—for deterministic semantic grounding and zero-hallucination reasoning.",
+      badge: "Multimodal Tokenization",
       icon: Sparkles,
     },
     {
-      title: "Context-Aware @Mention Copilot",
-      desc: "Tag any @doc or @task to inject its full committed content and saved AI artifacts into the model context with zero-hallucination citations.",
+      title: "Context-Aware Resolution",
+      desc: "Tag any domain entity directly within the Copilot interface to invoke granular, workspace-scoped retrievals that bypass lossy summarization limits.",
+      badge: "Zero-Hallucination Grounding",
       icon: Bot,
     },
     {
-      title: "One-Click PDF & Code Review Reports",
-      desc: "Generate severity-ranked code audits and export formatted PDF reports, Markdown (.md), raw code, or save directly into Smart Docs.",
+      title: "Atomic Artifact Generation",
+      desc: "Synthesize complex structural analysis into severity-ranked reports and refactored code diffs, exportable with one click into standardized, audit-ready PDF deliverables.",
+      badge: "Audit-Ready PDFs",
       icon: FileText,
     },
     {
-      title: "AI Smart Docs & Kanban Automation",
-      desc: "Auto-titling Markdown editor with version history, instant summarization/translation, and automated goal-to-Kanban task breakdown.",
+      title: "Autonomous Kanban Orchestration",
+      desc: "Translate high-level product directives into interconnected task nodes, managing dynamic priority matrices and dependency chains without manual intervention overhead.",
+      badge: "Real-Time Sync",
       icon: CheckSquare,
     },
   ];
@@ -262,10 +266,15 @@ export function FeatureBento() {
         return (
           <div
             key={f.title}
-            className="bg-card border-border hover:border-brand/60 rounded-xl border p-6 transition"
+            className="bg-card border-border hover:border-brand/60 group rounded-xl border p-6 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg"
           >
-            <div className="border-border bg-secondary text-brand inline-flex rounded-lg border p-2.5">
-              <Icon className="h-5 w-5" />
+            <div className="flex items-center justify-between gap-2">
+              <div className="border-border bg-secondary text-brand group-hover:bg-brand group-hover:text-brand-foreground inline-flex rounded-lg border p-2.5 transition-colors">
+                <Icon className="h-5 w-5" />
+              </div>
+              <span className="border-border bg-secondary/70 text-muted-foreground rounded-full border px-2.5 py-0.5 font-mono text-[10px]">
+                {f.badge}
+              </span>
             </div>
             <h3 className="mt-4 text-base font-semibold">{f.title}</h3>
             <p className="text-muted-foreground mt-1.5 text-xs leading-relaxed">

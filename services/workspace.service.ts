@@ -124,7 +124,7 @@ export async function getWorkspaceOverview(
       prisma.project.count({ where: { workspaceId } }),
       prisma.task.count({ where: { workspaceId } }),
       prisma.task.count({ where: { workspaceId, status: "DONE" } }),
-      prisma.document.count({ where: { workspaceId } }),
+      prisma.document.count({ where: { workspaceId, deletedAt: null } }),
       prisma.membership.count({ where: { workspaceId } }),
       prisma.aiWorkflow.count({ where: { workspaceId } }),
       prisma.subscription.findUnique({ where: { workspaceId } }),
@@ -252,4 +252,25 @@ export async function updateWorkspace(
 export async function deleteWorkspace(userId: string, workspaceId: string) {
   await requireWorkspaceRole(userId, workspaceId, "OWNER");
   return prisma.workspace.delete({ where: { id: workspaceId } });
+}
+
+export async function deleteActivityLog(
+  userId: string,
+  workspaceId: string,
+  logId: string,
+) {
+  await requireWorkspaceRole(userId, workspaceId, "MEMBER");
+  return prisma.activityLog.deleteMany({
+    where: { id: logId, workspaceId },
+  });
+}
+
+export async function clearWorkspaceActivityLogs(
+  userId: string,
+  workspaceId: string,
+) {
+  await requireWorkspaceRole(userId, workspaceId, "ADMIN");
+  return prisma.activityLog.deleteMany({
+    where: { workspaceId },
+  });
 }

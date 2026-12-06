@@ -9,7 +9,9 @@ import {
 } from "@/lib/validations/workspace";
 import { requireWorkspacePermission, requireWorkspaceRole } from "@/services/authz.service";
 import {
+  clearWorkspaceActivityLogs,
   createWorkspaceForUser,
+  deleteActivityLog,
   deleteWorkspace,
   getWorkspaceBySlug,
   inviteWorkspaceMember,
@@ -143,6 +145,66 @@ export async function deleteWorkspaceAction(workspaceId: string) {
     revalidatePath("/tasks");
     revalidatePath("/copilot");
     revalidatePath("/workflows");
+    revalidatePath("/");
+    return { success: true };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
+    };
+  }
+}
+
+const activityLogSchema = z.object({
+  workspaceId: z.string().min(1),
+  logId: z.string().min(1),
+});
+
+export async function deleteActivityLogAction(
+  workspaceId: string,
+  logId: string,
+) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
+  }
+
+  const parsed = activityLogSchema.safeParse({ workspaceId, logId });
+  if (!parsed.success) {
+    return { success: false, error: MESSAGES.GENERIC.VALIDATION_FAILED };
+  }
+
+  try {
+    await deleteActivityLog(
+      user.id,
+      parsed.data.workspaceId,
+      parsed.data.logId,
+    );
+    revalidatePath("/", "layout");
+    revalidatePath("/");
+    return { success: true };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
+    };
+  }
+}
+
+export async function clearActivityLogsAction(workspaceId: string) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
+  }
+
+  const parsed = deleteWorkspaceSchema.safeParse({ workspaceId });
+  if (!parsed.success) {
+    return { success: false, error: MESSAGES.GENERIC.VALIDATION_FAILED };
+  }
+
+  try {
+    await clearWorkspaceActivityLogs(user.id, parsed.data.workspaceId);
+    revalidatePath("/", "layout");
     revalidatePath("/");
     return { success: true };
   } catch (error) {

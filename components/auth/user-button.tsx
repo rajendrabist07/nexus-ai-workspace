@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Layers, LogOut, Settings, ShieldCheck } from "lucide-react";
 import { signOut } from "@/lib/auth-client";
 
@@ -14,7 +13,6 @@ interface UserButtonProps {
 export function UserButton({ userName, userEmail }: UserButtonProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const router = useRouter();
 
   const initial = (userName ?? userEmail).charAt(0).toUpperCase();
 
@@ -31,8 +29,7 @@ export function UserButton({ userName, userEmail }: UserButtonProps) {
   async function handleSignOut() {
     setOpen(false);
     await signOut();
-    router.push("/login");
-    router.refresh();
+    window.location.assign("/");
   }
 
   return (

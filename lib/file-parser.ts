@@ -129,6 +129,29 @@ function unescapePdfString(raw: string): string {
     .replace(/\\\\/g, "\\");
 }
 
+export interface ParseProgress {
+  percent: number;
+  stage: string;
+}
+
+export type ParseProgressCallback = (progress: ParseProgress) => void;
+
+const PDF_HEX_OR_LITERAL_RE =
+  /\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|")|<([0-9A-Fa-f\s]+)>\s*(?:Tj|'|")|\[([\s\S]*?)\]\s*TJ/g;
+
+function decodePdfHexString(hexRaw: string): string {
+  const clean = hexRaw.replace(/\s+/g, "");
+  if (clean.length < 2) return "";
+  let out = "";
+  for (let i = 0; i + 1 < clean.length; i += 2) {
+    const code = Number.parseInt(clean.slice(i, i + 2), 16);
+    if (!Number.isNaN(code) && (code >= 32 || code === 9 || code === 10 || code === 13)) {
+      out += String.fromCharCode(code);
+    }
+  }
+  return out;
+}
+
 function extractTextOperators(contentStream: string): string {
   const out: string[] = [];
   const btRegex = /BT([\s\S]*?)ET/g;
@@ -136,19 +159,25 @@ function extractTextOperators(contentStream: string): string {
 
   while ((btMatch = btRegex.exec(contentStream)) !== null) {
     const block = btMatch[1] ?? "";
-    const tjRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj|\[([\s\S]*?)\]\s*TJ/g;
+    PDF_HEX_OR_LITERAL_RE.lastIndex = 0;
     let tjMatch: RegExpExecArray | null;
     const lineParts: string[] = [];
 
-    while ((tjMatch = tjRegex.exec(block)) !== null) {
+    while ((tjMatch = PDF_HEX_OR_LITERAL_RE.exec(block)) !== null) {
       if (tjMatch[1] !== undefined) {
         lineParts.push(unescapePdfString(tjMatch[1]));
       } else if (tjMatch[2] !== undefined) {
-        const inner = tjMatch[2];
-        const partRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)/g;
+        lineParts.push(decodePdfHexString(tjMatch[2]));
+      } else if (tjMatch[3] !== undefined) {
+        const inner = tjMatch[3];
+        const partRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)|<([0-9A-Fa-f\s]+)>/g;
         let partMatch: RegExpExecArray | null;
         while ((partMatch = partRegex.exec(inner)) !== null) {
-          lineParts.push(unescapePdfString(partMatch[1] ?? ""));
+          if (partMatch[1] !== undefined) {
+            lineParts.push(unescapePdfString(partMatch[1]));
+          } else if (partMatch[2] !== undefined) {
+            lineParts.push(decodePdfHexString(partMatch[2]));
+          }
         }
       }
     }
@@ -163,31 +192,40 @@ function extractTextOperators(contentStream: string): string {
 
 /**
  * Pure TypeScript PDF text extractor: decompresses FlateDecode streams
- * and extracts text operators from BT...ET blocks.
+ * (with deflate-raw fallback) and extracts literal & hex text operators.
  */
-export async function extractPdfTextFromBytes(bytes: Uint8Array): Promise<string> {
+export async function extractPdfTextFromBytes(
+  bytes: Uint8Array,
+  onProgress?: ParseProgressCallback,
+): Promise<string> {
+  onProgress?.({ percent: 15, stage: "Scanning PDF streams..." });
   const latin1 = new TextDecoder("latin1").decode(bytes);
   const extractedChunks: string[] = [];
-  const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-  let match: RegExpExecArray | null;
+  const streamRegex = /stream\r?\n([\s\S]*?)\r?\n?endstream/g;
+  const matches = Array.from(latin1.matchAll(streamRegex));
 
-  while ((match = streamRegex.exec(latin1)) !== null) {
-    const headerStart = Math.max(0, match.index - 320);
-    const header = latin1.slice(headerStart, match.index);
+  for (let idx = 0; idx < matches.length; idx += 1) {
+    const match = matches[idx];
+    const headerStart = Math.max(0, (match.index ?? 0) - 360);
+    const header = latin1.slice(headerStart, match.index ?? 0);
     const streamBody = match[1] ?? "";
 
     let decodedText = "";
     if (/\/FlateDecode/.test(header)) {
+      const rawBytes = new Uint8Array(streamBody.length);
+      for (let i = 0; i < streamBody.length; i += 1) {
+        rawBytes[i] = streamBody.charCodeAt(i) & 0xff;
+      }
       try {
-        const rawBytes = new Uint8Array(streamBody.length);
-        for (let i = 0; i < streamBody.length; i += 1) {
-          rawBytes[i] = streamBody.charCodeAt(i) & 0xff;
-        }
         const inflated = await inflateBytes(rawBytes, "deflate");
         decodedText = new TextDecoder("latin1").decode(inflated);
       } catch {
-        // Skip non-text or malformed compressed streams
-        continue;
+        try {
+          const inflatedRaw = await inflateBytes(rawBytes, "deflate-raw");
+          decodedText = new TextDecoder("latin1").decode(inflatedRaw);
+        } catch {
+          continue;
+        }
       }
     } else {
       decodedText = streamBody;
@@ -197,6 +235,11 @@ export async function extractPdfTextFromBytes(bytes: Uint8Array): Promise<string
     if (text) {
       extractedChunks.push(text);
     }
+
+    if (onProgress && matches.length > 0 && idx % 5 === 0) {
+      const pct = 20 + Math.round(((idx + 1) / matches.length) * 65);
+      onProgress({ percent: Math.min(88, pct), stage: "Extracting PDF text..." });
+    }
   }
 
   // Fallback for uncompressed PDFs without standard stream markers
@@ -205,6 +248,7 @@ export async function extractPdfTextFromBytes(bytes: Uint8Array): Promise<string
     if (direct) extractedChunks.push(direct);
   }
 
+  onProgress?.({ percent: 95, stage: "Finalizing document chunks..." });
   return extractedChunks.join("\n\n").trim();
 }
 
@@ -230,7 +274,49 @@ function truncateToMaxText(text: string): string {
   return `${cleaned.slice(0, limit)}\n\n[Truncated at 250 KB attachment text limit]`;
 }
 
-export async function parseUploadedFile(file: File): Promise<AiAttachmentInput> {
+export function splitTextIntoAttachmentChunks(
+  text: string,
+  chunkCharLimit = MAX_TEXT_ATTACHMENT_BYTES - 1024,
+  maxChunks = 5,
+): string[] {
+  const cleaned = stripControlChars(text).trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= chunkCharLimit) return [cleaned];
+
+  const chunks: string[] = [];
+  let cursor = 0;
+  while (cursor < cleaned.length && chunks.length < maxChunks) {
+    let end = Math.min(cleaned.length, cursor + chunkCharLimit);
+    if (end < cleaned.length) {
+      const lastNewline = cleaned.lastIndexOf("\n", end);
+      if (lastNewline > cursor + chunkCharLimit * 0.5) {
+        end = lastNewline;
+      }
+    }
+    chunks.push(cleaned.slice(cursor, end).trim());
+    cursor = end;
+  }
+
+  if (cursor < cleaned.length && chunks.length > 0) {
+    chunks[chunks.length - 1] +=
+      "\n\n[Additional PDF pages truncated to fit attachment slot budget]";
+  }
+  return chunks.filter(Boolean);
+}
+
+export async function parseUploadedFile(
+  file: File,
+  onProgress?: ParseProgressCallback,
+): Promise<AiAttachmentInput> {
+  const results = await parseUploadedFileAsChunks(file, 1, onProgress);
+  return results[0];
+}
+
+export async function parseUploadedFileAsChunks(
+  file: File,
+  maxChunks = 5,
+  onProgress?: ParseProgressCallback,
+): Promise<AiAttachmentInput[]> {
   if (!isSupportedAttachmentName(file.name)) {
     throw new Error(
       `Unsupported file "${file.name}". Upload images (PNG/JPG/WEBP/GIF), documents (PDF/DOCX/TXT/MD/CSV/JSON), or code files.`,
@@ -241,6 +327,7 @@ export async function parseUploadedFile(file: File): Promise<AiAttachmentInput> 
   const ext = getFileExtension(file.name);
 
   if (kind === "image") {
+    onProgress?.({ percent: 30, stage: "Encoding image..." });
     if (file.size > MAX_IMAGE_RAW_BYTES) {
       throw new Error(
         `Image "${file.name}" exceeds the 2.2 MB upload limit. Please resize or compress it.`,
@@ -250,56 +337,92 @@ export async function parseUploadedFile(file: File): Promise<AiAttachmentInput> 
     if (dataUrl.length > MAX_IMAGE_DATA_URL_BYTES) {
       throw new Error(`Encoded image "${file.name}" exceeds 3 MB limit.`);
     }
-    return {
-      name: file.name,
-      kind: "image",
-      mimeType: file.type || `image/${ext.replace(".", "") || "png"}`,
-      content: "",
-      dataUrl,
-      sizeBytes: file.size,
-    };
+    onProgress?.({ percent: 100, stage: "Image ready" });
+    return [
+      {
+        name: file.name,
+        kind: "image",
+        mimeType: file.type || `image/${ext.replace(".", "") || "png"}`,
+        content: "",
+        dataUrl,
+        sizeBytes: file.size,
+      },
+    ];
   }
 
   if (ext === ".pdf") {
+    onProgress?.({ percent: 10, stage: "Reading PDF bytes..." });
     const buffer = await file.arrayBuffer();
-    const extracted = await extractPdfTextFromBytes(new Uint8Array(buffer));
+    const extracted = await extractPdfTextFromBytes(
+      new Uint8Array(buffer),
+      onProgress,
+    );
     if (!extracted) {
       throw new Error(
         `No selectable text found in "${file.name}" (it may be a scanned PDF). Paste or upload a screenshot of the page for Vision OCR.`,
       );
     }
-    return {
-      name: file.name,
-      kind: "document",
+    const chunks = splitTextIntoAttachmentChunks(
+      extracted,
+      MAX_TEXT_ATTACHMENT_BYTES - 1024,
+      Math.max(1, maxChunks),
+    );
+    onProgress?.({ percent: 100, stage: `Ready (${chunks.length} part${chunks.length > 1 ? "s" : ""})` });
+
+    if (chunks.length === 1) {
+      return [
+        {
+          name: file.name,
+          kind: "document",
+          mimeType: file.type || "application/pdf",
+          content: chunks[0],
+          sizeBytes: Math.min(file.size, MAX_TEXT_ATTACHMENT_BYTES),
+        },
+      ];
+    }
+
+    const baseName = file.name.slice(0, -4);
+    return chunks.map((chunk, i) => ({
+      name: `${baseName}-part-${i + 1}-of-${chunks.length}.pdf`,
+      kind: "document" as const,
       mimeType: file.type || "application/pdf",
-      content: truncateToMaxText(extracted),
-      sizeBytes: file.size,
-    };
+      content: chunk,
+      sizeBytes: Math.min(chunk.length, MAX_TEXT_ATTACHMENT_BYTES),
+    }));
   }
 
   if (ext === ".docx") {
+    onProgress?.({ percent: 30, stage: "Extracting DOCX XML..." });
     const buffer = await file.arrayBuffer();
     const extracted = await extractDocxTextFromBytes(new Uint8Array(buffer));
     if (!extracted) {
       throw new Error(`"${file.name}" appears empty or contains no readable text.`);
     }
-    return {
-      name: file.name,
-      kind: "document",
-      mimeType:
-        file.type ||
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      content: truncateToMaxText(extracted),
-      sizeBytes: file.size,
-    };
+    const text = truncateToMaxText(extracted);
+    onProgress?.({ percent: 100, stage: "DOCX ready" });
+    return [
+      {
+        name: file.name,
+        kind: "document",
+        mimeType:
+          file.type ||
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        content: text,
+        sizeBytes: Math.min(text.length, MAX_TEXT_ATTACHMENT_BYTES),
+      },
+    ];
   }
 
-  const text = await file.text();
-  return {
-    name: file.name,
-    kind,
-    mimeType: file.type || (kind === "code" ? "text/plain" : "text/plain"),
-    content: truncateToMaxText(text),
-    sizeBytes: file.size,
-  };
+  onProgress?.({ percent: 50, stage: "Reading text..." });
+  const text = truncateToMaxText(await file.text());
+  onProgress?.({ percent: 100, stage: "Ready" });
+  return [
+    {
+      name: file.name,
+      kind,
+      mimeType: file.type || "text/plain",
+      content: text,
+      sizeBytes: Math.min(file.size, MAX_TEXT_ATTACHMENT_BYTES),
+    },
+  ];
 }
