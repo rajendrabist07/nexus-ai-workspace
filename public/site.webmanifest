@@ -1,20 +1,20 @@
 {
   "name": "Nexus AI Workspace",
   "short_name": "Nexus AI",
-  "description": "Unified AI-powered collaborative workspace for Smart Docs, Tasks, AI Copilot, and Workflows.",
+  "description": "Tenant-isolated AI collaborative workspace for Smart Docs, Tasks, AI Copilot, and Workflows.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#09090b",
-  "theme_color": "#09090b",
+  "background_color": "#0b0c0e",
+  "theme_color": "#0b0c0e",
   "icons": [
     {
-      "src": "/android-chrome-192x192.png",
-      "sizes": "192x192",
-      "type": "image/png"
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
     },
     {
-      "src": "/android-chrome-512x512.png",
-      "sizes": "512x512",
+      "src": "/apple-icon",
+      "sizes": "180x180",
       "type": "image/png"
     }
   ]
