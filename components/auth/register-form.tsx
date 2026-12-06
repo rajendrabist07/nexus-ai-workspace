@@ -248,7 +248,7 @@ export default function RegisterForm() {
         </div>
 
         <div className="border-border bg-secondary/40 text-muted-foreground flex items-center justify-center gap-1.5 border-t py-3 text-[11px]">
-          <ShieldCheck className="h-3.5 w-3.5 text-indigo-400" />
+          <ShieldCheck className="text-brand h-3.5 w-3.5" />
           <span>Secured by Nexus Auth</span>
         </div>
       </div>

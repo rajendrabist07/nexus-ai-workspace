@@ -21,7 +21,7 @@ export default function StatCard({
   return (
     <div
       className={cn(
-        "bg-card text-card-foreground border-border rounded-xl border p-5 shadow-xs transition hover:border-indigo-500/40",
+        "bg-card text-card-foreground border-border hover:border-brand/60 rounded-xl border p-5 transition",
         className,
       )}
     >
@@ -29,13 +29,13 @@ export default function StatCard({
         <span className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
           {title}
         </span>
-        {icon && <span className="text-indigo-400">{icon}</span>}
+        {icon && <span className="text-brand">{icon}</span>}
       </div>
 
       <div className="mt-3 flex items-baseline justify-between gap-2">
-        <p className="text-3xl font-bold tracking-tight">{value}</p>
+        <p className="font-mono text-3xl font-bold tracking-tight tabular-nums">{value}</p>
         {trend && (
-          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
+          <span className="bg-secondary text-success border-border rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium">
             {trend}
           </span>
         )}

@@ -47,7 +47,7 @@ export default async function WorkspacePage() {
             {workspaces.map((workspace) => (
               <div
                 key={workspace.id}
-                className="bg-card border-border flex flex-col justify-between rounded-xl border p-5 transition hover:border-indigo-500/40"
+                className="bg-card border-border hover:border-brand/60 flex flex-col justify-between rounded-xl border p-5 transition"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -59,7 +59,7 @@ export default async function WorkspacePage() {
                         /{workspace.slug}
                       </p>
                     </div>
-                    <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-400">
+                    <span className="border-border bg-secondary text-brand rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold">
                       {workspace.memberships[0]?.role ?? "MEMBER"}
                     </span>
                   </div>
@@ -87,7 +87,7 @@ export default async function WorkspacePage() {
                   </div>
                   <Link
                     href="/settings"
-                    className="font-medium text-indigo-400 hover:underline"
+                    className="text-brand font-medium hover:underline"
                   >
                     Settings
                   </Link>

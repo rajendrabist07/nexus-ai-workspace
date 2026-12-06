@@ -108,7 +108,7 @@ export function TeamBillingPanel({
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="bg-card border-border space-y-4 rounded-xl border p-6">
           <div className="flex items-center gap-2">
-            <Shield className="h-4 w-4 text-indigo-400" />
+            <Shield className="text-brand h-4 w-4" />
             <h2 className="text-base font-semibold">Team &amp; RBAC Members</h2>
           </div>
 
@@ -154,7 +154,7 @@ export function TeamBillingPanel({
                     {m.user.email}
                   </p>
                 </div>
-                <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-400">
+                <span className="border-border bg-secondary text-brand rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold">
                   {m.role}
                 </span>
               </div>

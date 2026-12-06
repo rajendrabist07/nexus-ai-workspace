@@ -19,7 +19,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
         </Link>
 
         <div className="max-w-md space-y-6">
-          <span className="border-border bg-secondary/70 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium text-indigo-400">
+          <span className="border-border bg-secondary text-brand inline-flex items-center gap-2 rounded-md border px-3 py-1 font-mono text-xs font-medium">
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>Enterprise-Grade Authentication</span>
           </span>

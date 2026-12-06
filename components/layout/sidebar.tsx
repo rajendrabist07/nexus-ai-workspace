@@ -34,6 +34,8 @@ interface SidebarProps {
   creditsUsed?: number;
   monthlyCredits?: number;
   tier?: string;
+  mobile?: boolean;
+  onNavigate?: () => void;
 }
 
 export default function Sidebar({
@@ -41,9 +43,12 @@ export default function Sidebar({
   creditsUsed = 0,
   monthlyCredits = 250,
   tier = "FREE",
+  mobile = false,
+  onNavigate,
 }: SidebarProps) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
+  const isCollapsed = mobile ? false : collapsed;
 
   const pct = Math.min(
     100,
@@ -53,36 +58,39 @@ export default function Sidebar({
   return (
     <aside
       className={cn(
-        "border-border bg-card text-card-foreground hidden flex-col border-r transition-all duration-200 md:flex",
-        collapsed ? "w-18" : "w-64",
+        "border-border bg-card text-card-foreground flex-col border-r transition-all duration-200",
+        mobile ? "flex h-full w-full" : "hidden md:flex",
+        !mobile && (isCollapsed ? "w-18" : "w-64"),
       )}
     >
       <div className="border-border flex h-16 items-center justify-between border-b px-4">
-        <Link href="/" className="overflow-hidden">
-          <BrandLogo showText={!collapsed} />
+        <Link href="/" onClick={onNavigate} className="overflow-hidden">
+          <BrandLogo showText={!isCollapsed} />
         </Link>
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="text-muted-foreground hover:bg-accent hover:text-foreground rounded-md p-1.5 transition"
-        >
-          {collapsed ? (
-            <ChevronRight className="h-4 w-4" />
-          ) : (
-            <ChevronLeft className="h-4 w-4" />
-          )}
-        </button>
+        {!mobile && (
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="text-muted-foreground hover:bg-accent hover:text-foreground rounded-md p-1.5 transition"
+          >
+            {isCollapsed ? (
+              <ChevronRight className="h-4 w-4" />
+            ) : (
+              <ChevronLeft className="h-4 w-4" />
+            )}
+          </button>
+        )}
       </div>
 
-      {!collapsed && (
+      {!isCollapsed && (
         <div className="border-border border-b px-4 py-3">
           <p className="text-muted-foreground text-[10px] font-semibold tracking-wider uppercase">
             Active Workspace
           </p>
           <div className="mt-1 flex items-center justify-between">
             <span className="truncate text-sm font-medium">{workspaceName}</span>
-            <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-400">
+            <span className="border-border bg-secondary text-brand rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold">
               {tier}
             </span>
           </div>
@@ -101,19 +109,20 @@ export default function Sidebar({
             <Link
               key={item.href}
               href={item.href}
-              title={collapsed ? item.title : undefined}
+              onClick={onNavigate}
+              title={isCollapsed ? item.title : undefined}
               className={cn(
-                "flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition",
+                "flex min-h-11 items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition",
                 active
-                  ? "bg-indigo-500/15 text-indigo-400"
+                  ? "bg-secondary text-brand border-border border"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               <span className="flex items-center gap-3">
                 <Icon className="h-4 w-4 shrink-0" />
-                {!collapsed && <span>{item.title}</span>}
+                {!isCollapsed && <span>{item.title}</span>}
               </span>
-              {!collapsed && item.badge && (
+              {!isCollapsed && item.badge && (
                 <span className="border-border bg-secondary rounded border px-1.5 py-0.5 font-mono text-[10px]">
                   {item.badge}
                 </span>
@@ -123,26 +132,27 @@ export default function Sidebar({
         })}
       </nav>
 
-      {!collapsed && (
+      {!isCollapsed && (
         <div className="border-border border-t p-4">
-          <div className="bg-secondary/60 border-border rounded-xl border p-3">
+          <div className="bg-secondary border-border rounded-xl border p-3">
             <div className="flex items-center justify-between text-xs font-medium">
               <span className="flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
+                <Sparkles className="text-brand h-3.5 w-3.5" />
                 AI Credits
               </span>
-              <span className="font-mono text-[11px]">
+              <span className="font-mono text-[11px] tabular-nums">
                 {creditsUsed}/{monthlyCredits}
               </span>
             </div>
             <div className="bg-background mt-2 h-1.5 w-full overflow-hidden rounded-full">
               <div
-                className="h-full rounded-full bg-indigo-500 transition-all"
+                className="bg-brand h-full rounded-full transition-all"
                 style={{ width: `${pct}%` }}
               />
             </div>
             <Link
               href="/settings"
+              onClick={onNavigate}
               className="text-muted-foreground hover:text-foreground mt-2 block text-[11px] underline underline-offset-2"
             >
               Manage plan &amp; usage

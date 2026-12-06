@@ -56,8 +56,17 @@ test.describe("Nexus AI Workspace E2E", () => {
       timeout: 20_000,
     });
 
-    // 1. Auto-seeded Smart Docs & autosave
+    // 1. Mobile drawer check at 375px
+    await page.setViewportSize({ width: 375, height: 800 });
     await page.goto("/documents");
+    await page.getByRole("button", { name: /open navigation menu/i }).click();
+    await expect(
+      page.getByRole("dialog", { name: /workspace navigation/i }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /close navigation menu/i }).click();
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // 2. Auto-seeded Smart Docs & autosave
     await expect(
       page.getByText("Q4 AI Workspace Launch Spec"),
     ).toBeVisible({ timeout: 15_000 });

@@ -126,9 +126,9 @@ export async function OverviewView({ activeWorkspace }: OverviewViewProps) {
                 <Link
                   key={card.href}
                   href={card.href}
-                  className="border-border bg-secondary/40 hover:border-indigo-500/40 hover:bg-secondary/70 rounded-xl border p-4 transition"
+                  className="border-border bg-secondary/40 hover:border-brand/60 hover:bg-secondary/70 rounded-xl border p-4 transition"
                 >
-                  <Icon className="h-5 w-5 text-indigo-400" />
+                  <Icon className="text-brand h-5 w-5" />
                   <h3 className="mt-3 text-sm font-semibold">{card.title}</h3>
                   <p className="text-muted-foreground mt-1 text-xs">
                     {card.desc}
@@ -141,7 +141,7 @@ export async function OverviewView({ activeWorkspace }: OverviewViewProps) {
 
         <div className="bg-card border-border rounded-xl border p-6">
           <div className="mb-4 flex items-center gap-2">
-            <Activity className="h-4 w-4 text-indigo-400" />
+            <Activity className="text-brand h-4 w-4" />
             <h2 className="text-base font-semibold">Recent Activity</h2>
           </div>
 

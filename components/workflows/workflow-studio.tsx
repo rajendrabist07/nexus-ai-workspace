@@ -332,7 +332,7 @@ export function WorkflowStudio({
                   }}
                   className={`w-full rounded-lg border p-3 text-left transition ${
                     wf.id === selectedId
-                      ? "border-indigo-500/50 bg-indigo-500/10"
+                      ? "border-brand bg-secondary"
                       : "border-border hover:bg-accent"
                   }`}
                 >
@@ -396,7 +396,7 @@ export function WorkflowStudio({
               <button
                 type="button"
                 onClick={addStep}
-                className="text-xs font-medium text-indigo-400 hover:underline"
+                className="text-brand text-xs font-medium hover:underline"
               >
                 + Add Step
               </button>
@@ -538,7 +538,7 @@ export function WorkflowStudio({
                     <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-2 text-xs font-semibold">
                         {st.status === "running" && (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                          <Loader2 className="text-brand h-3.5 w-3.5 animate-spin" />
                         )}
                         {st.status === "completed" && (
                           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
@@ -571,7 +571,7 @@ export function WorkflowStudio({
             {finalOutput && (
               <div className="bg-secondary/50 border-border rounded-xl border p-4">
                 <div className="mb-2 flex items-center justify-between">
-                  <p className="text-xs font-semibold text-indigo-400">
+                  <p className="text-brand text-xs font-semibold">
                     Final Chain Output
                   </p>
                   <span className="text-muted-foreground font-mono text-[10px]">

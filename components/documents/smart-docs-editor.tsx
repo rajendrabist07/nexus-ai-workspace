@@ -114,6 +114,7 @@ export function SmartDocsEditor({
   );
   const [extractingTasks, setExtractingTasks] = useState(false);
   const [committingTasks, setCommittingTasks] = useState(false);
+  const [showDocHint, setShowDocHint] = useState(false);
   const [previewVersionId, setPreviewVersionId] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
@@ -137,6 +138,32 @@ export function SmartDocsEditor({
     setSaveState("saved");
     setAiResult("");
     setHistoryOpen(false);
+  }
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      try {
+        const key = `nexus:hint:docs:${workspaceId}`;
+        if (active && !window.localStorage.getItem(key)) {
+          setShowDocHint(true);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [workspaceId]);
+
+  function dismissDocHint() {
+    setShowDocHint(false);
+    try {
+      window.localStorage.setItem(`nexus:hint:docs:${workspaceId}`, "1");
+    } catch {
+      // ignore
+    }
   }
 
   useEffect(() => {
@@ -528,6 +555,26 @@ export function SmartDocsEditor({
           </div>
         ) : (
           <div className="space-y-4">
+            {showDocHint && (
+              <div className="border-brand/40 bg-secondary/50 flex items-start justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs">
+                <p className="text-muted-foreground">
+                  <strong className="text-foreground">Tip:</strong> Press{" "}
+                  <kbd className="border-border bg-background rounded border px-1 py-0.5 font-mono text-[10px]">
+                    ⌘/Ctrl+S
+                  </kbd>{" "}
+                  to save immediately, use <strong className="text-foreground">Summarize</strong> to persist reusable artifacts, or click{" "}
+                  <strong className="text-brand">Extract tasks</strong> to send action items to your Kanban board.
+                </p>
+                <button
+                  type="button"
+                  onClick={dismissDocHint}
+                  aria-label="Dismiss tip"
+                  className="text-muted-foreground hover:text-foreground shrink-0 p-0.5"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <input
                 value={title}

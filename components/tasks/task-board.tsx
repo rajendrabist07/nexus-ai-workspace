@@ -262,9 +262,9 @@ export function TaskBoard({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <form
           onSubmit={handleAiBreakdown}
-          className="bg-card border-indigo-500/30 space-y-3 rounded-xl border p-5"
+          className="bg-card border-brand/40 space-y-3 rounded-xl border p-5"
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-400">
+          <div className="text-brand flex items-center gap-2 text-xs font-semibold uppercase">
             <Sparkles className="h-4 w-4" />
             <span>AI Project Manager — Goal Breakdown</span>
           </div>
@@ -273,7 +273,7 @@ export function TaskBoard({
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
               placeholder="e.g. Launch OAuth SSO and usage billing dashboard"
-              className="border-input bg-background flex-1 rounded-lg border px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="border-input bg-background flex-1 rounded-lg border px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             />
             <button
               type="submit"

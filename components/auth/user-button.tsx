@@ -41,7 +41,7 @@ export function UserButton({ userName, userEmail }: UserButtonProps) {
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-label="Open account menu"
-        className="ring-indigo-500/40 flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600 text-xs font-semibold text-white ring-2 transition hover:opacity-90"
+        className="bg-brand text-brand-foreground flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold transition hover:opacity-90"
       >
         {initial}
       </button>
@@ -67,7 +67,7 @@ export function UserButton({ userName, userEmail }: UserButtonProps) {
               onClick={() => setOpen(false)}
               className="hover:bg-accent flex items-center gap-2.5 rounded-lg px-3 py-2 transition"
             >
-              <Layers className="h-3.5 w-3.5 text-indigo-400" />
+              <Layers className="text-brand h-3.5 w-3.5" />
               <span>Switch Workspace</span>
             </Link>
             <Link
@@ -75,7 +75,7 @@ export function UserButton({ userName, userEmail }: UserButtonProps) {
               onClick={() => setOpen(false)}
               className="hover:bg-accent flex items-center gap-2.5 rounded-lg px-3 py-2 transition"
             >
-              <Settings className="h-3.5 w-3.5 text-indigo-400" />
+              <Settings className="text-brand h-3.5 w-3.5" />
               <span>Account &amp; Billing</span>
             </Link>
             <button

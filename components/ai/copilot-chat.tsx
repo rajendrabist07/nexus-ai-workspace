@@ -647,7 +647,7 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
                   }
                   className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition"
                 >
-                  <FileText className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                  <FileText className="text-brand h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">{doc.title}</span>
                 </button>
               ))
@@ -700,7 +700,7 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
           </div>
           <div className="text-muted-foreground flex items-center gap-3 text-xs">
             {hasRagContext && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-400">
+              <span className="border-border bg-secondary text-brand inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium">
                 <Sparkles className="h-3 w-3" />
                 RAG Citations Grounded
               </span>
@@ -724,7 +724,7 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
             </div>
           ) : messages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center">
-              <div className="rounded-2xl bg-indigo-500/15 p-3.5 text-indigo-400">
+              <div className="border-border bg-secondary text-brand rounded-xl border p-3.5">
                 <Bot className="h-8 w-8" />
               </div>
               <h3 className="mt-4 text-lg font-semibold">
@@ -741,7 +741,7 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
                     key={prompt}
                     type="button"
                     onClick={() => void sendPrompt(prompt)}
-                    className="border-border bg-secondary/40 hover:border-indigo-500/40 hover:bg-secondary/80 rounded-xl border p-3 text-left text-xs transition"
+                    className="border-border bg-secondary/40 hover:border-brand/60 hover:bg-secondary/80 rounded-xl border p-3 text-left text-xs transition"
                   >
                     {prompt}
                   </button>
@@ -759,7 +759,7 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
                 }
               >
                 {msg.role === "assistant" && (
-                  <div className="bg-indigo-500/15 mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-indigo-400">
+                  <div className="border-border bg-secondary text-brand mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border">
                     <Bot className="h-4 w-4" />
                   </div>
                 )}
@@ -767,7 +767,7 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
                 <div
                   className={
                     msg.role === "user"
-                      ? "max-w-xl rounded-2xl bg-indigo-600 px-4 py-3 text-sm text-white shadow-sm"
+                      ? "bg-brand text-brand-foreground max-w-xl rounded-2xl px-4 py-3 text-sm"
                       : "bg-secondary/40 border-border min-w-0 flex-1 rounded-2xl border px-5 py-4"
                   }
                 >
@@ -808,7 +808,7 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
                                   : `/tasks?taskId=${c.id}`
                               }
                               title={c.snippetRange ?? c.excerpt}
-                              className="border-border bg-background/80 hover:border-indigo-500/50 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition"
+                              className="border-border bg-background/80 hover:border-brand/60 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition"
                             >
                               {c.type === "doc" ? (
                                 <FileText className="h-3 w-3 text-indigo-400" />
