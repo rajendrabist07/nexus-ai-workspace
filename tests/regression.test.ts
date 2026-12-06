@@ -318,10 +318,16 @@ describe("Conditional Artifact Intent & Calibrated Credit Metering", () => {
       ),
     ).toBe(true);
 
-    const longStructured = `## Architecture Audit\n\n${"Detail line.\n".repeat(40)}\n\`\`\`ts\nexport const ok = true;\n\`\`\``;
+    const longStructured = `## Architecture Audit\n\n### Findings\n\n${"Detail line.\n".repeat(40)}\n\`\`\`ts\nexport const ok = true;\n\`\`\``;
     expect(
       shouldRenderArtifactToolbar("Explain the architecture", longStructured),
     ).toBe(true);
+
+    const longCodeBlock = `\`\`\`ts\n${Array.from({ length: 32 }, (_, i) => `const line${i} = ${i};`).join("\n")}\n\`\`\``;
+    expect(shouldRenderArtifactToolbar("What does this do?", longCodeBlock)).toBe(true);
+
+    const shortCodeSnippet = "```ts\nconst x = 1;\n```\nHere is a quick 1-line example.";
+    expect(shouldRenderArtifactToolbar("Show me a const", shortCodeSnippet)).toBe(false);
   });
 
   it("calibrates credit deductions across model routes and multimodal inputs", () => {

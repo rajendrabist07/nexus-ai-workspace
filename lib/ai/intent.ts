@@ -13,6 +13,17 @@ export function classifyCopilotIntent(userPrompt: string): CopilotIntent {
   return DELIVERABLE_TRIGGER_RE.test(trimmed) ? "deliverable" : "conversational";
 }
 
+function hasCodeBlockExceedingLines(content: string, minLines: number): boolean {
+  const fenceRegex = /```[^\n]*\n([\s\S]*?)```/g;
+  let match: RegExpExecArray | null;
+  while ((match = fenceRegex.exec(content)) !== null) {
+    const body = match[1] ?? "";
+    const lineCount = body.split("\n").length;
+    if (lineCount > minLines) return true;
+  }
+  return false;
+}
+
 /**
  * Determines whether the Export / Deliverable Artifact toolbar should be rendered
  * on an assistant response, suppressing UI clutter on casual Q&A turns.
@@ -28,10 +39,13 @@ export function shouldRenderArtifactToolbar(
     return true;
   }
 
-  const hasStructuredSyntax =
-    /^#{1,3}\s+/m.test(trimmed) ||
-    /```[\s\S]+```/.test(trimmed) ||
-    /^\|.+\|$/m.test(trimmed);
+  if (hasCodeBlockExceedingLines(trimmed, 30)) {
+    return true;
+  }
 
-  return trimmed.length >= 420 && hasStructuredSyntax;
+  const headingMatches = trimmed.match(/^#{1,3}\s+/gm) ?? [];
+  const hasMultiSectionHierarchy = headingMatches.length >= 2;
+  const hasTable = /^\|.+\|$/m.test(trimmed);
+
+  return trimmed.length >= 420 && (hasMultiSectionHierarchy || hasTable);
 }
