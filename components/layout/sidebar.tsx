@@ -158,12 +158,17 @@ export default function Sidebar({
             <div className="flex items-center justify-between text-xs font-medium">
               <span className="flex items-center gap-1.5">
                 <Sparkles className="text-brand h-3.5 w-3.5" />
-                AI Credits
+                {tier === "FREE" ? "Sandbox Evaluator Pass" : "AI Credits"}
               </span>
               <span className="font-mono text-[11px] tabular-nums">
                 {creditsUsed}/{monthlyCredits}
               </span>
             </div>
+            {tier === "FREE" && (
+              <p className="text-muted-foreground mt-1 text-[10px]">
+                24h auto-replenish • Resettable
+              </p>
+            )}
             <div className="bg-background mt-2 h-1.5 w-full overflow-hidden rounded-full">
               <div
                 className="bg-brand h-full rounded-full transition-all"

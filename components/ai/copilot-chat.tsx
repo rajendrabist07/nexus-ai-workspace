@@ -44,6 +44,7 @@ import {
 import { parseUploadedFileAsChunks } from "@/lib/file-parser";
 import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
 import { ExportToolbar } from "@/components/ai/export-toolbar";
+import { shouldRenderArtifactToolbar } from "@/lib/ai/intent";
 
 interface ContextItem {
   type: "doc" | "task";
@@ -111,6 +112,8 @@ export function CopilotChat({
   const [streaming, setStreaming] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
+  const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [attachingFiles, setAttachingFiles] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{
@@ -146,6 +149,7 @@ export function CopilotChat({
     try {
       const res = await fetch(
         `/api/ai/threads?workspaceId=${encodeURIComponent(workspaceId)}`,
+        { cache: "no-store" },
       );
       if (!res.ok) return;
       const json = (await res.json()) as {
@@ -189,11 +193,23 @@ export function CopilotChat({
     refreshContext();
     window.addEventListener("focus", refreshContext);
 
-    fetch(`/api/ai/threads?workspaceId=${encodeURIComponent(workspaceId)}`)
+    fetch(`/api/ai/threads?workspaceId=${encodeURIComponent(workspaceId)}`, {
+      cache: "no-store",
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((json: { success?: boolean; data?: ThreadSummary[] } | null) => {
         if (active && json?.success && Array.isArray(json.data)) {
           setThreads(json.data);
+          try {
+            const savedId = window.sessionStorage.getItem(
+              `nexus:active-thread:${workspaceId}`,
+            );
+            if (savedId && json.data.some((t) => t.id === savedId)) {
+              void selectThread(savedId);
+            }
+          } catch {
+            // ignore storage errors
+          }
         }
       })
       .catch(() => {
@@ -204,6 +220,7 @@ export function CopilotChat({
       window.removeEventListener("focus", refreshContext);
       abortControllerRef.current?.abort();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
 
   useEffect(() => {
@@ -294,17 +311,56 @@ export function CopilotChat({
           break;
         }
         try {
-          const parsedChunks = await parseUploadedFileAsChunks(
-            file,
-            slotsLeft,
-            (progress) => {
-              setUploadProgress({
-                fileName: file.name,
-                percent: progress.percent,
-                stage: progress.stage,
-              });
-            },
-          );
+          let parsedChunks: AiAttachmentInput[];
+          try {
+            parsedChunks = await parseUploadedFileAsChunks(
+              file,
+              slotsLeft,
+              (progress) => {
+                setUploadProgress({
+                  fileName: file.name,
+                  percent: progress.percent,
+                  stage: progress.stage,
+                });
+              },
+            );
+          } catch (clientErr) {
+            const isDoc = /\.(pdf|docx)$/i.test(file.name);
+            if (!isDoc) throw clientErr;
+
+            setUploadProgress({
+              fileName: file.name,
+              percent: 55,
+              stage: "Retrying via server ingestion pipeline...",
+            });
+            let serverChunks: AiAttachmentInput[] | null = null;
+            let lastServerErr = clientErr;
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+              try {
+                const form = new FormData();
+                form.append("file", file);
+                const res = await fetch("/api/ai/ingest", {
+                  method: "POST",
+                  body: form,
+                });
+                const json = (await res.json()) as {
+                  success?: boolean;
+                  message?: string;
+                  attachments?: AiAttachmentInput[];
+                };
+                if (res.ok && json.success && Array.isArray(json.attachments)) {
+                  serverChunks = json.attachments.slice(0, slotsLeft);
+                  break;
+                }
+                lastServerErr = new Error(json.message ?? "Server ingestion failed");
+                if (res.status < 500) break;
+              } catch (netErr) {
+                lastServerErr = netErr;
+              }
+            }
+            if (!serverChunks) throw lastServerErr;
+            parsedChunks = serverChunks;
+          }
           setAttachments((prev) => {
             const next = [...prev];
             for (const item of parsedChunks) {
@@ -378,38 +434,52 @@ export function CopilotChat({
     setThreadId(null);
     setInput("");
     isNearBottomRef.current = true;
+    try {
+      window.sessionStorage.removeItem(`nexus:active-thread:${workspaceId}`);
+    } catch {
+      // ignore storage errors
+    }
   }
 
-  async function renameThread(id: string, currentTitle: string) {
-    const nextTitle = window.prompt("Rename thread:", currentTitle)?.trim();
-    if (!nextTitle || nextTitle === currentTitle) return;
+  async function commitRenameThread(id: string) {
+    const nextTitle = editingTitle.trim();
+    setEditingThreadId(null);
+    if (!nextTitle) return;
+    const prevThread = threads.find((t) => t.id === id);
+    if (prevThread && prevThread.title === nextTitle) return;
+
+    setThreads((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, title: nextTitle } : t)),
+    );
     const res = await fetch("/api/ai/threads", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ workspaceId, threadId: id, title: nextTitle }),
     });
     if (!res.ok) {
+      if (prevThread) {
+        setThreads((prev) =>
+          prev.map((t) => (t.id === id ? { ...t, title: prevThread.title } : t)),
+        );
+      }
       toast.error("Failed to rename thread");
-      return;
     }
-    setThreads((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, title: nextTitle } : t)),
-    );
   }
 
   async function deleteThread(id: string) {
+    const previous = threads;
+    setThreads((prev) => prev.filter((t) => t.id !== id));
+    if (threadId === id) {
+      startNewChat();
+    }
     const res = await fetch("/api/ai/threads", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ workspaceId, threadId: id }),
     });
     if (!res.ok) {
+      setThreads(previous);
       toast.error("Failed to delete thread");
-      return;
-    }
-    setThreads((prev) => prev.filter((t) => t.id !== id));
-    if (threadId === id) {
-      startNewChat();
     }
   }
 
@@ -419,10 +489,19 @@ export function CopilotChat({
     try {
       const res = await fetch(
         `/api/ai/threads?workspaceId=${encodeURIComponent(workspaceId)}&threadId=${encodeURIComponent(selectedThreadId)}`,
+        { cache: "no-store" },
       );
       if (!res.ok) {
         toast.error("Failed to load thread");
         return;
+      }
+      try {
+        window.sessionStorage.setItem(
+          `nexus:active-thread:${workspaceId}`,
+          selectedThreadId,
+        );
+      } catch {
+        // ignore storage errors
       }
       const json = (await res.json()) as {
         success?: boolean;
@@ -573,7 +652,30 @@ export function CopilotChat({
           }
 
           if (evt.type === "meta") {
-            if (evt.threadId) setThreadId(evt.threadId);
+            if (evt.threadId) {
+              const activeId = evt.threadId;
+              setThreadId(activeId);
+              try {
+                window.sessionStorage.setItem(
+                  `nexus:active-thread:${workspaceId}`,
+                  activeId,
+                );
+              } catch {
+                // ignore storage errors
+              }
+              setThreads((prev) => {
+                if (prev.some((t) => t.id === activeId)) return prev;
+                return [
+                  {
+                    id: activeId,
+                    title: promptText.trim().slice(0, 60),
+                    model,
+                    updatedAt: new Date().toISOString(),
+                  },
+                  ...prev,
+                ];
+              });
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
@@ -720,30 +822,54 @@ export function CopilotChat({
                       : "hover:bg-accent"
                   }`}
                 >
-                  <button
-                    type="button"
-                    disabled={loadingThread || streaming}
-                    onClick={() => void selectThread(t.id)}
-                    className="min-w-0 flex-1 truncate text-left"
-                  >
-                    {t.title}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void renameThread(t.id, t.title)}
-                    aria-label={`Rename thread ${t.title}`}
-                    className="text-muted-foreground hover:text-foreground shrink-0 opacity-70 group-hover:opacity-100"
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void deleteThread(t.id)}
-                    aria-label={`Delete thread ${t.title}`}
-                    className="text-muted-foreground hover:text-destructive shrink-0 opacity-70 group-hover:opacity-100"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                  {editingThreadId === t.id ? (
+                    <input
+                      type="text"
+                      value={editingTitle}
+                      onChange={(e) => setEditingTitle(e.target.value)}
+                      onBlur={() => void commitRenameThread(t.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void commitRenameThread(t.id);
+                        } else if (e.key === "Escape") {
+                          setEditingThreadId(null);
+                        }
+                      }}
+                      autoFocus
+                      className="border-input bg-background min-w-0 flex-1 rounded border px-1.5 py-0.5 text-xs outline-none"
+                    />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={loadingThread || streaming}
+                        onClick={() => void selectThread(t.id)}
+                        className="min-w-0 flex-1 truncate text-left"
+                      >
+                        {t.title}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingThreadId(t.id);
+                          setEditingTitle(t.title);
+                        }}
+                        aria-label={`Rename thread ${t.title}`}
+                        className="text-muted-foreground hover:text-foreground shrink-0 opacity-70 group-hover:opacity-100"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteThread(t.id)}
+                        aria-label={`Delete thread ${t.title}`}
+                        className="text-muted-foreground hover:text-destructive shrink-0 opacity-70 group-hover:opacity-100"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </>
+                  )}
                 </div>
               ))
             )}
@@ -962,12 +1088,26 @@ export function CopilotChat({
                               : ""}
                           </span>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <ExportToolbar
-                              compact
-                              content={msg.content}
-                              workspaceId={workspaceId}
-                              subtitle="Nexus AI Copilot — Deliverable Report"
-                            />
+                            {(() => {
+                              const msgIdx = messages.findIndex(
+                                (m) => m.id === msg.id,
+                              );
+                              const prevUserPrompt =
+                                msgIdx > 0 && messages[msgIdx - 1]?.role === "user"
+                                  ? messages[msgIdx - 1].content
+                                  : undefined;
+                              return shouldRenderArtifactToolbar(
+                                prevUserPrompt,
+                                msg.content,
+                              ) ? (
+                                <ExportToolbar
+                                  compact
+                                  content={msg.content}
+                                  workspaceId={workspaceId}
+                                  subtitle="Nexus AI Copilot — Deliverable Report"
+                                />
+                              ) : null;
+                            })()}
                             <button
                               type="button"
                               onClick={() => void copyMessage(msg.id, msg.content)}

@@ -4,9 +4,9 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, CreditCard, Mail, RotateCcw, Shield, UserPlus } from "lucide-react";
 import { toast } from "sonner";
-import { PLAN_TIERS, type PlanTierId } from "@/constants/plans";
+import { PLAN_TIERS, MODEL_CREDIT_RATES, type PlanTierId } from "@/constants/plans";
 import { inviteMemberAction, resetDemoDataAction } from "@/actions/workspace";
-import { upgradePlanAction } from "@/actions/billing";
+import { resetSandboxQuotaAction, upgradePlanAction } from "@/actions/billing";
 
 interface TeamBillingPanelProps {
   workspaceId: string;
@@ -51,6 +51,22 @@ export function TeamBillingPanel({
   const [inviting, setInviting] = useState(false);
   const [upgrading, setUpgrading] = useState<PlanTierId | null>(null);
   const [resetting, setResetting] = useState(false);
+  const [resettingQuota, setResettingQuota] = useState(false);
+
+  async function handleResetQuota() {
+    setResettingQuota(true);
+    try {
+      const res = await resetSandboxQuotaAction(workspaceId);
+      if (!res.success) {
+        toast.error(res.error ?? "Quota reset failed");
+        return;
+      }
+      toast.success("Sandbox Evaluator Pass quota replenished to 0 used");
+      router.refresh();
+    } finally {
+      setResettingQuota(false);
+    }
+  }
 
   async function handleResetDemo() {
     setResetting(true);
@@ -177,23 +193,54 @@ export function TeamBillingPanel({
         </div>
 
         <div className="bg-card border-border space-y-4 rounded-xl border p-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CreditCard className="text-brand h-4 w-4" />
-              <h2 className="text-base font-semibold">AI Credit Metering</h2>
+              <h2 className="text-base font-semibold">
+                {currentTier === "FREE"
+                  ? "Sandbox Evaluator Pass"
+                  : "AI Credit Governance"}
+              </h2>
             </div>
-            <span className="font-mono text-xs font-semibold tabular-nums">
-              {creditsUsed} / {monthlyCredits} credits
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs font-semibold tabular-nums">
+                {creditsUsed} / {monthlyCredits} credits
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleResetQuota()}
+                disabled={resettingQuota || creditsUsed === 0}
+                className="border-border bg-secondary hover:bg-accent inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{resettingQuota ? "Resetting..." : "Reset Demo Usage"}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="border-border bg-secondary/40 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11px]">
+            <span className="text-muted-foreground font-medium">
+              Model Rates:
             </span>
+            <div className="flex flex-wrap gap-2 font-mono">
+              {Object.values(MODEL_CREDIT_RATES).map((rate) => (
+                <span
+                  key={rate.label}
+                  className="border-border bg-background rounded border px-1.5 py-0.5"
+                >
+                  {rate.label}: {rate.baseCredits}cr
+                </span>
+              ))}
+            </div>
           </div>
 
           {!billingEnabled && (
             <div className="border-border bg-secondary/50 rounded-lg border px-3 py-2 text-xs">
               <p className="font-medium">
-                Billing not enabled in this deployment
+                Sandbox Evaluator Pass Active (24h auto-replenishment)
               </p>
               <p className="text-muted-foreground mt-0.5 text-[11px]">
-                No live Stripe checkout is configured. Workspace Owners may switch tiers below for demo evaluation.
+                No live Stripe checkout is required. Evaluators can reset usage above or switch tiers below to inspect enterprise governance.
               </p>
             </div>
           )}
@@ -221,7 +268,7 @@ export function TeamBillingPanel({
                       </span>
                     </p>
                     <ul className="mt-2 space-y-1">
-                      {plan.features.slice(0, 3).map((f) => (
+                      {plan.features.map((f) => (
                         <li
                           key={f}
                           className="text-muted-foreground flex items-start gap-1 text-[10px]"

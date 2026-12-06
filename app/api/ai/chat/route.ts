@@ -13,6 +13,7 @@ import {
   filterVerifiedCitations,
   truncateHistoryByTokenBudget,
 } from "@/lib/ai/prompts";
+import { classifyCopilotIntent } from "@/lib/ai/intent";
 import {
   getEngineLabel,
   resolveAiProvider,
@@ -21,6 +22,7 @@ import {
 import type { AiCitation } from "@/lib/ai/types";
 import { checkRateLimitWithPolicy } from "@/lib/rate-limit";
 import { apiConfig } from "@/config/api";
+import { calculateChatCreditCost } from "@/constants/plans";
 import { MESSAGES } from "@/constants/messages";
 import { getRequestId, logger } from "@/lib/logger";
 import { toErrorResponse } from "@/lib/errors";
@@ -182,7 +184,10 @@ export async function POST(request: Request) {
       (sum, a) => sum + a.content.length,
       0,
     );
-    const cost = 1 + Math.min(2, Math.floor(attachmentChars / 25_000));
+    const imageCount = attachments.filter(
+      (a) => a.kind === "image" && typeof a.dataUrl === "string",
+    ).length;
+    const cost = calculateChatCreditCost(model, attachmentChars, imageCount);
     const reservation = await reserveCredits({
       workspaceId,
       userId: user.id,
@@ -217,9 +222,11 @@ export async function POST(request: Request) {
       },
     );
 
+    const intent = classifyCopilotIntent(message);
     const systemPrompt = buildCopilotSystemPrompt(
       verifiedCitationsWithContext,
       attachments,
+      intent,
     );
     const encoder = new TextEncoder();
 
@@ -234,6 +241,7 @@ export async function POST(request: Request) {
           threadId: thread.id,
           provider: provider.name,
           engineLabel: initialEngineLabel,
+          intent,
           citations,
         });
 

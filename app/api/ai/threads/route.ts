@@ -56,7 +56,10 @@ export async function GET(request: Request) {
           { status: 404 },
         );
       }
-      return NextResponse.json({ success: true, data: thread });
+      return NextResponse.json(
+        { success: true, data: thread },
+        { headers: { "Cache-Control": "no-store" } },
+      );
     }
 
     const threads = await withWorkspaceContext(
@@ -75,7 +78,10 @@ export async function GET(request: Request) {
         }),
     );
 
-    return NextResponse.json({ success: true, data: threads });
+    return NextResponse.json(
+      { success: true, data: threads },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch (error) {
     return toErrorResponse(error);
   }

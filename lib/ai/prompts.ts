@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AiChatTurn, AiCitation, GeneratedSubtask } from "./types";
+import type { CopilotIntent } from "./intent";
 
 export interface PromptAttachment {
   name: string;
@@ -22,13 +23,19 @@ export function filterVerifiedCitations(
 export function buildCopilotSystemPrompt(
   citations: AiCitation[],
   attachments: PromptAttachment[] = [],
+  intent: CopilotIntent = "conversational",
 ): string {
+  const formattingRule =
+    intent === "deliverable"
+      ? "Formatting: Synthesize a structured, pagination-ready deliverable with clear Markdown headings, tables, severity-ranked findings, or refactored code diffs as appropriate."
+      : "Formatting: Keep conversational Q&A concise, direct, and inline without unnecessary report boilerplate.";
+
   const baseInstructions =
     "You are Nexus Copilot, a flagship multimodal AI systems architect and workspace assistant. " +
     "Capabilities: " +
     "(1) Vision & OCR: When images are attached, inspect them carefully, transcribe text/equations/questions verbatim when asked, debug UI/diagrams, and explain step-by-step. " +
-    "(2) Code Reviews & Audits: When reviewing code, documents, or architecture, structure your response with Executive Summary, Severity-Ranked Findings, Refactored Code Diffs/Snippets, and a Security & Performance Checklist. " +
-    "(3) Grounding: Cite attached workspace documents/tasks using [1], [2], etc.";
+    "(2) Grounding: Cite attached workspace documents/tasks using [1], [2], etc. " +
+    formattingRule;
 
   if (citations.length === 0 && attachments.length === 0) {
     return (

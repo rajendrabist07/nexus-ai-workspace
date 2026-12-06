@@ -49,11 +49,18 @@ export async function reserveCredits(params: {
       SELECT set_config('app.workspace_id', ${params.workspaceId}, true)
     `;
 
-    // Monthly rollover if billing period has elapsed
+    // 24-hour Sandbox Evaluator Pass replenishment for FREE tier
     const subSnapshot = await tx.subscription.findUnique({
       where: { workspaceId: params.workspaceId },
     });
-    if (subSnapshot && subSnapshot.periodEnd <= new Date()) {
+    const is24hElapsed =
+      subSnapshot &&
+      subSnapshot.tier === "FREE" &&
+      subSnapshot.creditsUsed > 0 &&
+      subSnapshot.updatedAt instanceof Date &&
+      Date.now() - subSnapshot.updatedAt.getTime() >= 24 * 60 * 60 * 1000;
+
+    if (subSnapshot && (subSnapshot.periodEnd <= new Date() || is24hElapsed)) {
       const nextStart = new Date();
       const nextEnd = new Date(nextStart);
       nextEnd.setMonth(nextEnd.getMonth() + 1);
@@ -61,8 +68,9 @@ export async function reserveCredits(params: {
         where: { workspaceId: params.workspaceId },
         data: {
           creditsUsed: 0,
-          periodStart: nextStart,
-          periodEnd: nextEnd,
+          ...(subSnapshot.periodEnd <= new Date()
+            ? { periodStart: nextStart, periodEnd: nextEnd }
+            : {}),
         },
       });
       await tx.creditLedger?.create?.({
@@ -72,7 +80,9 @@ export async function reserveCredits(params: {
           entryType: "GRANT",
           amount: subSnapshot.monthlyCredits,
           balanceAfter: subSnapshot.monthlyCredits,
-          reason: "Monthly quota rollover",
+          reason: is24hElapsed
+            ? "24h Sandbox Evaluator Pass replenishment"
+            : "Monthly quota rollover",
         },
       });
     }
@@ -281,6 +291,38 @@ export async function upgradeWorkspacePlan(
         amount: plan.monthlyCredits,
         balanceAfter,
         reason: `Plan switched to ${plan.name}`,
+      },
+    });
+
+    return updated;
+  });
+}
+
+export async function resetSandboxUsage(
+  workspaceId: string,
+  actorUserId: string,
+) {
+  await requireWorkspaceRole(actorUserId, workspaceId, "MEMBER");
+  await ensureSubscription(workspaceId);
+
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT set_config('app.workspace_id', ${workspaceId}, true)
+    `;
+
+    const updated = await tx.subscription.update({
+      where: { workspaceId },
+      data: { creditsUsed: 0 },
+    });
+
+    await tx.creditLedger?.create?.({
+      data: {
+        workspaceId,
+        userId: actorUserId,
+        entryType: "GRANT",
+        amount: updated.monthlyCredits,
+        balanceAfter: updated.monthlyCredits,
+        reason: "Manual Sandbox Evaluator Pass reset",
       },
     });
 

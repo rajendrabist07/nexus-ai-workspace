@@ -9,6 +9,8 @@ import {
   splitTextIntoAttachmentChunks,
 } from "../lib/file-parser";
 import { extractPrimaryCodeOrRaw, markdownToPrintableHtml } from "../lib/export-report";
+import { classifyCopilotIntent, shouldRenderArtifactToolbar } from "../lib/ai/intent";
+import { calculateChatCreditCost } from "../constants/plans";
 
 vi.mock("@/lib/prisma/client", () => ({
   prisma: {
@@ -291,5 +293,47 @@ describe("Chunked PDF Ingestion & Activity Log Sync", () => {
     await expect(clearWorkspaceActivityLogs("member_user", "ws_1")).rejects.toThrow(
       "Insufficient workspace role",
     );
+  });
+});
+
+describe("Conditional Artifact Intent & Calibrated Credit Metering", () => {
+  it("suppresses artifact toolbar on casual Q&A and renders on deliverable intents or structured outputs", () => {
+    expect(classifyCopilotIntent("Hey, what does this error mean?")).toBe(
+      "conversational",
+    );
+    expect(
+      shouldRenderArtifactToolbar(
+        "Hey, what does this error mean?",
+        "It means the session cookie expired.",
+      ),
+    ).toBe(false);
+
+    expect(
+      classifyCopilotIntent("Summarize @Launch-Spec into an audit report"),
+    ).toBe("deliverable");
+    expect(
+      shouldRenderArtifactToolbar(
+        "Summarize @Launch-Spec into an audit report",
+        "Short summary.",
+      ),
+    ).toBe(true);
+
+    const longStructured = `## Architecture Audit\n\n${"Detail line.\n".repeat(40)}\n\`\`\`ts\nexport const ok = true;\n\`\`\``;
+    expect(
+      shouldRenderArtifactToolbar("Explain the architecture", longStructured),
+    ).toBe(true);
+  });
+
+  it("calibrates credit deductions across model routes and multimodal inputs", () => {
+    expect(calculateChatCreditCost("gemini-2.5-flash", 0, 0)).toBe(1);
+    expect(calculateChatCreditCost("nexus-reasoner-1", 0, 0)).toBe(2);
+    expect(calculateChatCreditCost("gemini-2.5-flash", 30_000, 1)).toBe(3);
+  });
+
+  it("skips binary /Subtype /Image streams in PDFs while extracting text streams", async () => {
+    const mixedPdf = new TextEncoder().encode(
+      "%PDF-1.4\n1 0 obj\n<< /Subtype /Image /Length 12 >>\nstream\n\x00\x01\x02\x03BINARY\nendstream\n2 0 obj\n<< /Length 30 >>\nstream\nBT\n(Resume Text) Tj\nET\nendstream",
+    );
+    await expect(extractPdfTextFromBytes(mixedPdf)).resolves.toBe("Resume Text");
   });
 });

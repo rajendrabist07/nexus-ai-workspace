@@ -191,37 +191,79 @@ function extractTextOperators(contentStream: string): string {
 }
 
 /**
- * Pure TypeScript PDF text extractor: decompresses FlateDecode streams
- * (with deflate-raw fallback) and extracts literal & hex text operators.
+ * High-performance O(n) PDF text extractor: uses linear indexOf scanning
+ * (zero regex backtracking), skips binary image/font streams, yields to the
+ * event loop, and decompresses FlateDecode streams with a bounded timeout.
  */
 export async function extractPdfTextFromBytes(
   bytes: Uint8Array,
   onProgress?: ParseProgressCallback,
 ): Promise<string> {
-  onProgress?.({ percent: 15, stage: "Scanning PDF streams..." });
+  onProgress?.({ percent: 15, stage: "Indexing PDF streams..." });
   const latin1 = new TextDecoder("latin1").decode(bytes);
   const extractedChunks: string[] = [];
-  const streamRegex = /stream\r?\n([\s\S]*?)\r?\n?endstream/g;
-  const matches = Array.from(latin1.matchAll(streamRegex));
 
-  for (let idx = 0; idx < matches.length; idx += 1) {
-    const match = matches[idx];
-    const headerStart = Math.max(0, (match.index ?? 0) - 360);
-    const header = latin1.slice(headerStart, match.index ?? 0);
-    const streamBody = match[1] ?? "";
+  const streamPositions: Array<{ header: string; bodyStart: number; bodyEnd: number }> = [];
+  let cursor = 0;
+  const maxStreams = 300;
 
+  while (cursor < latin1.length && streamPositions.length < maxStreams) {
+    const streamIdx = latin1.indexOf("stream", cursor);
+    if (streamIdx === -1) break;
+
+    // Ensure "stream" is followed by \r\n or \n (not "endstream" or "/FlateDecode...")
+    const prevChar = streamIdx > 0 ? latin1[streamIdx - 1] : "\n";
+    const afterIdx = streamIdx + 6;
+    const nextChar = latin1[afterIdx];
+    const nextTwo = latin1.slice(afterIdx, afterIdx + 2);
+
+    if (
+      (prevChar === "\n" || prevChar === "\r" || prevChar === ">" || prevChar === " ") &&
+      (nextTwo === "\r\n" || nextChar === "\n" || nextChar === "\r")
+    ) {
+      const bodyStart = nextTwo === "\r\n" ? afterIdx + 2 : afterIdx + 1;
+      const endIdx = latin1.indexOf("endstream", bodyStart);
+      if (endIdx === -1) break;
+
+      const headerStart = Math.max(0, streamIdx - 360);
+      const header = latin1.slice(headerStart, streamIdx);
+      streamPositions.push({ header, bodyStart, bodyEnd: endIdx });
+      cursor = endIdx + 9;
+    } else {
+      cursor = afterIdx;
+    }
+  }
+
+  for (let idx = 0; idx < streamPositions.length; idx += 1) {
+    const { header, bodyStart, bodyEnd } = streamPositions[idx];
+
+    // Skip binary image, font, and ICC profile streams immediately
+    if (/\/Subtype\s*\/Image|\/FontFile|\/ICCProfile/.test(header)) {
+      continue;
+    }
+
+    const streamBody = latin1.slice(bodyStart, bodyEnd);
     let decodedText = "";
+
     if (/\/FlateDecode/.test(header)) {
       const rawBytes = new Uint8Array(streamBody.length);
       for (let i = 0; i < streamBody.length; i += 1) {
         rawBytes[i] = streamBody.charCodeAt(i) & 0xff;
       }
+      const inflateWithTimeout = async (fmt: "deflate" | "deflate-raw") =>
+        Promise.race([
+          inflateBytes(rawBytes, fmt),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("Stream inflate timeout")), 500),
+          ),
+        ]);
+
       try {
-        const inflated = await inflateBytes(rawBytes, "deflate");
+        const inflated = await inflateWithTimeout("deflate");
         decodedText = new TextDecoder("latin1").decode(inflated);
       } catch {
         try {
-          const inflatedRaw = await inflateBytes(rawBytes, "deflate-raw");
+          const inflatedRaw = await inflateWithTimeout("deflate-raw");
           decodedText = new TextDecoder("latin1").decode(inflatedRaw);
         } catch {
           continue;
@@ -236,9 +278,12 @@ export async function extractPdfTextFromBytes(
       extractedChunks.push(text);
     }
 
-    if (onProgress && matches.length > 0 && idx % 5 === 0) {
-      const pct = 20 + Math.round(((idx + 1) / matches.length) * 65);
-      onProgress({ percent: Math.min(88, pct), stage: "Extracting PDF text..." });
+    if (idx % 4 === 0) {
+      if (onProgress && streamPositions.length > 0) {
+        const pct = 20 + Math.round(((idx + 1) / streamPositions.length) * 68);
+        onProgress({ percent: Math.min(88, pct), stage: "Extracting PDF text..." });
+      }
+      await new Promise((r) => setTimeout(r, 0));
     }
   }
 
