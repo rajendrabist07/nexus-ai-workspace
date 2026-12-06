@@ -38,6 +38,7 @@ import { apiConfig } from "@/config/api";
 import { computeLineDiff } from "@/lib/diff";
 import { inferDocumentTitle, shouldAutoInferTitle } from "@/lib/document-utils";
 import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
+import { ExportToolbar } from "@/components/ai/export-toolbar";
 
 interface DocItem {
   id: string;
@@ -656,6 +657,14 @@ export function SmartDocsEditor({
                     <span>View Link</span>
                   </Link>
                 )}
+
+                <ExportToolbar
+                  compact
+                  title={title}
+                  content={content}
+                  showSaveToDocs={false}
+                  subtitle="Nexus Smart Docs — Exported Document"
+                />
 
                 <button
                   type="button"

@@ -29,7 +29,12 @@ const COMPARISON_ROWS = [
   {
     capability: "Execution to deliverables",
     fragmented: "Chat output stays trapped in thread history",
-    nexus: "Goal breakdown -> Kanban tasks & Smart Doc versions",
+    nexus: "One-click PDF, Markdown & Code exports + Smart Docs & Kanban tasks",
+  },
+  {
+    capability: "Multimodal & file workflows",
+    fragmented: "Separate OCR tools, PDF parsers, and code reviewers",
+    nexus: "Native Gemini Vision OCR + PDF/DOCX/Code analysis in one prompt",
   },
 ] as const;
 
@@ -567,18 +572,20 @@ export function MarketingView() {
         <section className="bg-ledger-grid border-border bg-card/40 mx-auto flex max-w-4xl flex-col items-center rounded-xl border px-6 py-14 text-center sm:px-10">
           <span className="border-border bg-secondary text-brand inline-flex items-center gap-2 rounded-md border px-3 py-1 font-mono text-xs font-medium">
             <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Multi-Tenant RBAC • RAG Copilot • Credit Ledger</span>
+            <span>Multimodal Vision & OCR • Full-Context @RAG • PDF Reports</span>
           </span>
 
           <h1 className="mt-6 text-4xl font-bold tracking-tight sm:text-6xl">
             Replace tool fatigue with one{" "}
-            <span className="text-brand">AI Workspace</span>
+            <span className="text-brand">Multimodal AI Workspace</span>
           </h1>
 
           <p className="text-muted-foreground mt-5 max-w-2xl text-base leading-relaxed sm:text-lg">
-            Unify Smart Docs, Kanban Task Orchestration, Context-Aware AI
-            Copilot, and Prompt Workflows inside a single tenant-isolated
-            operating ledger.
+            Unify Multimodal Vision & OCR (images, PDFs, DOCX, code), Context-Aware{" "}
+            <code className="text-foreground font-mono text-sm">@doc</code> /{" "}
+            <code className="text-foreground font-mono text-sm">@task</code> Copilot,
+            One-Click Downloadable PDF & Code Review Reports, and AI-Powered Smart
+            Docs & Kanban Automation inside one tenant-isolated workspace.
           </p>
 
           <div className="mt-8 flex flex-wrap justify-center gap-3">

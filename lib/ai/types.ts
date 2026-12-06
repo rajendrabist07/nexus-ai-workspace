@@ -14,12 +14,19 @@ export interface AiChatTurn {
   content: string;
 }
 
+export interface AiAttachmentImage {
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
 export interface AiCompletionOptions {
   model: string;
   systemPrompt: string;
   userPrompt: string;
   history?: AiChatTurn[];
   citations?: AiCitation[];
+  images?: AiAttachmentImage[];
   signal?: AbortSignal;
   timeoutMs?: number;
   jsonMode?: boolean;

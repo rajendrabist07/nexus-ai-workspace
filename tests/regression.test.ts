@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { inferDocumentTitle, shouldAutoInferTitle } from "../lib/document-utils";
 import { buildCopilotSystemPrompt } from "../lib/ai/prompts";
 import { generateAiCompletion } from "../lib/ai/providers";
+import { aiChatRequestSchema } from "../lib/validations/ai";
+import { extractDocxTextFromBytes, extractPdfTextFromBytes } from "../lib/file-parser";
+import { extractPrimaryCodeOrRaw, markdownToPrintableHtml } from "../lib/export-report";
 
 vi.mock("@/lib/prisma/client", () => ({
   prisma: {
@@ -125,5 +128,123 @@ describe("Workspace Deletion Authorization", () => {
     await expect(deleteWorkspace("member_user", "ws_1")).rejects.toThrow(
       "Insufficient workspace role",
     );
+  });
+});
+
+describe("Multimodal Attachments & File Parsers", () => {
+  it("validates image, PDF/DOCX, and code attachments while rejecting unsupported files", () => {
+    const valid = aiChatRequestSchema.safeParse({
+      workspaceId: "ws_1",
+      message: "Review this screenshot and code file",
+      attachments: [
+        {
+          name: "diagram.png",
+          kind: "image",
+          mimeType: "image/png",
+          content: "",
+          dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+          sizeBytes: 1024,
+        },
+        {
+          name: "handler.ts",
+          kind: "code",
+          mimeType: "text/plain",
+          content: "export const ok = true;",
+          sizeBytes: 24,
+        },
+      ],
+    });
+    expect(valid.success).toBe(true);
+
+    const invalid = aiChatRequestSchema.safeParse({
+      workspaceId: "ws_1",
+      message: "Test",
+      attachments: [
+        {
+          name: "malware.exe",
+          kind: "document",
+          mimeType: "application/octet-stream",
+          content: "",
+          sizeBytes: 100,
+        },
+      ],
+    });
+    expect(invalid.success).toBe(false);
+  });
+
+  it("extracts text from uncompressed PDF BT...ET blocks and DOCX word/document.xml", async () => {
+    const pdfBytes = new TextEncoder().encode(
+      "%PDF-1.4\n1 0 obj\n<< /Length 44 >>\nstream\nBT\n(Hello Nexus PDF) Tj\nET\nendstream\nendobj",
+    );
+    await expect(extractPdfTextFromBytes(pdfBytes)).resolves.toContain("Hello Nexus PDF");
+
+    // Minimal valid ZIP local file header for word/document.xml (stored / uncompressed)
+    const entryName = new TextEncoder().encode("word/document.xml");
+    const entryXml = new TextEncoder().encode(
+      "<w:document><w:body><w:p><w:r><w:t>Hello Nexus DOCX</w:t></w:r></w:p></w:body></w:document>",
+    );
+    const zip = new Uint8Array(30 + entryName.length + entryXml.length);
+    const view = new DataView(zip.buffer);
+    view.setUint32(0, 0x04034b50, true);
+    view.setUint16(8, 0, true); // stored
+    view.setUint32(18, entryXml.length, true);
+    view.setUint32(22, entryXml.length, true);
+    view.setUint16(26, entryName.length, true);
+    zip.set(entryName, 30);
+    zip.set(entryXml, 30 + entryName.length);
+
+    await expect(extractDocxTextFromBytes(zip)).resolves.toBe("Hello Nexus DOCX");
+  });
+
+  it("reports attached images honestly in deterministic demo mode", async () => {
+    const prevGemini = process.env.GEMINI_API_KEY;
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+
+    try {
+      const result = await generateAiCompletion({
+        model: "gemini-2.5-flash",
+        systemPrompt: "Inspect attached image.",
+        userPrompt: "Solve the math problem in this photo",
+        images: [
+          {
+            name: "book-page.jpg",
+            mimeType: "image/jpeg",
+            dataUrl: "data:image/jpeg;base64,/9j/4AAQ",
+          },
+        ],
+      });
+
+      expect(result.provider).toBe("deterministic");
+      expect(result.content).toContain("book-page.jpg");
+      expect(result.content).toContain("Vision/OCR");
+    } finally {
+      if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+      if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
+    }
+  });
+});
+
+describe("Deliverable PDF & Code Export", () => {
+  it("renders printable HTML with escaped tags, tables, and code blocks", () => {
+    const html = markdownToPrintableHtml(
+      "Security Audit <script>",
+      "# Executive Summary\n\n| Check | Status |\n| --- | --- |\n| RBAC | Pass |\n\n```ts\nconst x = 1;\n```",
+    );
+    expect(html).toContain("Security Audit &lt;script&gt;");
+    expect(html).toContain("<table><thead><tr>");
+    expect(html).toContain("<th>Check</th>");
+    expect(html).toContain("<th>Status</th>");
+    expect(html).toContain('<div class="code-lang">ts</div>');
+    expect(html).toContain("const x = 1;");
+  });
+
+  it("extracts primary fenced code block with matching file extension", () => {
+    const extracted = extractPrimaryCodeOrRaw(
+      "```python\ndef hello():\n    return 'nexus'\n```",
+    );
+    expect(extracted.extension).toBe("py");
+    expect(extracted.text).toContain("def hello():");
   });
 });

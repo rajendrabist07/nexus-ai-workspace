@@ -2,6 +2,8 @@
 
 import {
   ChangeEvent,
+  ClipboardEvent,
+  DragEvent,
   FormEvent,
   KeyboardEvent,
   useCallback,
@@ -16,8 +18,10 @@ import {
   Check,
   CheckSquare,
   Copy,
+  FileCode2,
   FileText,
   History,
+  ImageIcon,
   Loader2,
   Paperclip,
   PanelLeftOpen,
@@ -33,12 +37,13 @@ import {
 import { toast } from "sonner";
 import { apiConfig } from "@/config/api";
 import {
-  MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
-  stripControlChars,
+  SUPPORTED_ACCEPT_ATTR,
   type AiAttachmentInput,
 } from "@/lib/validations/ai";
+import { parseUploadedFile } from "@/lib/file-parser";
 import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
+import { ExportToolbar } from "@/components/ai/export-toolbar";
 
 interface ContextItem {
   type: "doc" | "task";
@@ -72,10 +77,10 @@ interface CopilotChatProps {
 }
 
 const STARTER_PROMPTS = [
-  "Summarize my attached workspace docs into 5 key bullet points",
-  "Create a sprint execution plan with priorities and risks",
-  "Draft a concise technical PRD with acceptance criteria",
-  "Audit our current tasks and suggest what to ship first",
+  "Summarize my attached @doc into an executive PDF-ready brief",
+  "Run a severity-ranked Code Review & Security Audit on attached files",
+  "Extract text & solve step-by-step from an uploaded image or screenshot",
+  "Audit our current tasks and create a sprint execution plan",
 ];
 
 export function CopilotChat({
@@ -106,6 +111,8 @@ export function CopilotChat({
   const [streaming, setStreaming] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [attachingFiles, setAttachingFiles] = useState(false);
 
   // Inline @mention popover state
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -264,35 +271,71 @@ export function CopilotChat({
     }
   }
 
-  async function handleFileAttach(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = "";
+  async function processFiles(files: File[]) {
     if (files.length === 0) return;
 
     if (attachments.length + files.length > MAX_ATTACHMENTS) {
-      toast.error(`Maximum ${MAX_ATTACHMENTS} local files (.md/.txt) allowed.`);
+      toast.error(`Maximum ${MAX_ATTACHMENTS} attachments allowed per message.`);
       return;
     }
 
-    for (const file of files) {
-      if (!/\.(md|txt)$/i.test(file.name)) {
-        toast.error(`Skipped "${file.name}": only .md and .txt are allowed.`);
-        continue;
+    setAttachingFiles(true);
+    try {
+      for (const file of files) {
+        try {
+          const parsed = await parseUploadedFile(file);
+          setAttachments((prev) => {
+            if (prev.some((a) => a.name === parsed.name)) return prev;
+            return [...prev, parsed];
+          });
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : `Failed to attach "${file.name}"`,
+          );
+        }
       }
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        toast.error(`Skipped "${file.name}": exceeds 100 KB limit.`);
-        continue;
-      }
-      const rawText = await file.text();
-      const cleaned = stripControlChars(rawText);
-      setAttachments((prev) => {
-        if (prev.some((a) => a.name === file.name)) return prev;
-        return [
-          ...prev,
-          { name: file.name, content: cleaned, sizeBytes: file.size },
-        ];
-      });
+    } finally {
+      setAttachingFiles(false);
     }
+  }
+
+  async function handleFileAttach(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    await processFiles(files);
+  }
+
+  async function handlePaste(e: ClipboardEvent<HTMLInputElement>) {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const files: File[] = [];
+    for (const item of items) {
+      if (item.kind === "file") {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      await processFiles(files);
+    }
+  }
+
+  function handleDragOver(e: DragEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!isDragging) setIsDragging(true);
+  }
+
+  function handleDragLeave(e: DragEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setIsDragging(false);
+  }
+
+  async function handleDrop(e: DragEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    await processFiles(files);
   }
 
   function startNewChat() {
@@ -873,7 +916,7 @@ export function CopilotChat({
                       )}
 
                       {msg.content && (
-                        <div className="border-border/60 text-muted-foreground mt-3 flex items-center justify-between border-t pt-2.5 text-[11px]">
+                        <div className="border-border/60 text-muted-foreground mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-[11px]">
                           <span className="font-mono">
                             {msg.engineLabel ??
                               (msg.provider === "gemini"
@@ -885,23 +928,31 @@ export function CopilotChat({
                               ? ` • ${msg.tokens} tokens`
                               : ""}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => void copyMessage(msg.id, msg.content)}
-                            className="hover:text-foreground inline-flex items-center gap-1 transition"
-                          >
-                            {copiedId === msg.id ? (
-                              <>
-                                <Check className="h-3 w-3 text-emerald-400" />
-                                <span>Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3 w-3" />
-                                <span>Copy</span>
-                              </>
-                            )}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <ExportToolbar
+                              compact
+                              content={msg.content}
+                              workspaceId={workspaceId}
+                              subtitle="Nexus AI Copilot — Deliverable Report"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void copyMessage(msg.id, msg.content)}
+                              className="hover:text-foreground inline-flex items-center gap-1 rounded px-2 py-1 transition"
+                            >
+                              {copiedId === msg.id ? (
+                                <>
+                                  <Check className="h-3 w-3 text-emerald-400" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
                         </div>
                       )}
                     </>
@@ -914,7 +965,12 @@ export function CopilotChat({
 
         <form
           onSubmit={handleSubmit}
-          className="border-border bg-card relative shrink-0 border-t p-4"
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={(e) => void handleDrop(e)}
+          className={`border-border bg-card relative shrink-0 border-t p-4 transition ${
+            isDragging ? "ring-brand bg-brand/5 ring-2 ring-inset" : ""
+          }`}
         >
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div
@@ -976,16 +1032,31 @@ export function CopilotChat({
               {attachments.map((a) => (
                 <span
                   key={a.name}
-                  className="border-border bg-secondary text-info inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium"
+                  className="border-border bg-secondary text-foreground inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[11px] font-medium"
                 >
-                  <Paperclip className="h-3 w-3" />
-                  <span>
-                    {a.name} ({Math.max(1, Math.ceil(a.sizeBytes / 1024))} KB)
+                  {a.kind === "image" && a.dataUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={a.dataUrl}
+                      alt={a.name}
+                      className="h-5 w-5 rounded object-cover"
+                    />
+                  ) : a.kind === "image" ? (
+                    <ImageIcon className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : a.kind === "code" ? (
+                    <FileCode2 className="h-3.5 w-3.5 text-sky-400" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5 text-indigo-400" />
+                  )}
+                  <span className="max-w-[160px] truncate">{a.name}</span>
+                  <span className="text-muted-foreground text-[10px]">
+                    ({Math.max(1, Math.ceil(a.sizeBytes / 1024))} KB)
                   </span>
                   <button
                     type="button"
                     onClick={() => removeAttachment(a.name)}
                     aria-label={`Remove attachment ${a.name}`}
+                    className="text-muted-foreground hover:text-foreground"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -998,28 +1069,33 @@ export function CopilotChat({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".md,.txt,text/markdown,text/plain"
+              accept={SUPPORTED_ACCEPT_ATTR}
               multiple
               onChange={(e) => void handleFileAttach(e)}
               className="hidden"
-              aria-label="Attach local markdown or text files"
+              aria-label="Attach images, documents, or code files"
             />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={streaming || attachments.length >= MAX_ATTACHMENTS}
-              title="Attach .md or .txt file (max 3 files, 100 KB each)"
-              aria-label="Attach local .md or .txt file"
+              disabled={streaming || attachingFiles || attachments.length >= MAX_ATTACHMENTS}
+              title="Attach images (PNG/JPG/WEBP/GIF), PDF/DOCX/TXT/MD/CSV/JSON, or code files (max 5)"
+              aria-label="Attach images, documents, or code files"
               className="border-border bg-secondary hover:bg-accent inline-flex shrink-0 items-center justify-center rounded-xl border px-3 py-2.5 text-xs transition disabled:opacity-50"
             >
-              <Paperclip className="h-4 w-4" />
+              {attachingFiles ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Paperclip className="h-4 w-4" />
+              )}
             </button>
             <input
               ref={inputRef}
               value={input}
               onChange={(e) => handleInputChange(e.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder="Message Copilot (type @ to attach docs/tasks)..."
+              onPaste={(e) => void handlePaste(e)}
+              placeholder="Message Copilot, paste/drop images or files, or type @ for docs/tasks..."
               className="border-input bg-background focus:border-ring min-w-0 flex-1 rounded-xl border px-4 py-2.5 text-sm outline-none"
             />
             {streaming ? (

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import type {
+  AiAttachmentImage,
   AiCitation,
   AiCompletionOptions,
   AiCompletionResult,
@@ -39,10 +40,47 @@ function combineSignals(
   return signal;
 }
 
+function buildOpenAiUserContent(
+  userPrompt: string,
+  images?: AiAttachmentImage[],
+): string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> {
+  if (!images || images.length === 0) return userPrompt;
+  return [
+    { type: "text", text: userPrompt },
+    ...images.map((img) => ({
+      type: "image_url" as const,
+      image_url: { url: img.dataUrl },
+    })),
+  ];
+}
+
+function buildGeminiUserParts(
+  userPrompt: string,
+  images?: AiAttachmentImage[],
+): Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> {
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+    { text: userPrompt },
+  ];
+  for (const img of images ?? []) {
+    const comma = img.dataUrl.indexOf(",");
+    if (comma > 0) {
+      const base64Data = img.dataUrl.slice(comma + 1);
+      parts.push({
+        inlineData: {
+          mimeType: img.mimeType,
+          data: base64Data,
+        },
+      });
+    }
+  }
+  return parts;
+}
+
 function buildDeterministicResponse(
   userPrompt: string,
   systemPrompt: string,
   citations: AiCitation[],
+  images?: AiAttachmentImage[],
 ): string {
   const trimmed = userPrompt.trim();
   const lower = trimmed.toLowerCase();
@@ -128,10 +166,20 @@ function buildDeterministicResponse(
     );
   }
 
+  const imageNotice =
+    images && images.length > 0
+      ? `\n\n### Attached Images (${images.length})\n` +
+        images
+          .map((img, i) => `- **[Image ${i + 1}]** \`${img.name}\` (\`${img.mimeType}\`)`)
+          .join("\n") +
+        `\n*(Demo engine active: configure \`GEMINI_API_KEY\` or \`OPENAI_API_KEY\` to run live Vision/OCR on attached images.)*`
+      : "";
+
   return (
     `Here is a structured breakdown for **${trimmed.slice(0, 100)}${trimmed.length > 100 ? "..." : ""}**:\n\n` +
     `- **Context:** ${citations.length > 0 ? `Grounded against ${citations.length} workspace item(s).` : "No workspace records attached."}\n` +
     `- **Next Steps:** Break deliverables into prioritized tasks with clear owners and estimates.` +
+    imageNotice +
     citationSummary
   );
 }
@@ -144,6 +192,7 @@ const deterministicProvider: AiProvider = {
       options.userPrompt,
       options.systemPrompt,
       citations,
+      options.images,
     );
     return {
       content,
@@ -180,7 +229,7 @@ const openaiProvider: AiProvider = {
         role: m.role,
         content: m.content,
       })),
-      { role: "user", content: options.userPrompt },
+      { role: "user", content: buildOpenAiUserContent(options.userPrompt, options.images) },
     ];
 
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -228,7 +277,7 @@ const openaiProvider: AiProvider = {
         role: m.role,
         content: m.content,
       })),
-      { role: "user", content: options.userPrompt },
+      { role: "user", content: buildOpenAiUserContent(options.userPrompt, options.images) },
     ];
 
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -313,7 +362,7 @@ const geminiProvider: AiProvider = {
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }],
       })),
-      { role: "user", parts: [{ text: options.userPrompt }] },
+      { role: "user", parts: buildGeminiUserParts(options.userPrompt, options.images) },
     ];
 
     const response = await fetch(endpoint, {
@@ -367,7 +416,7 @@ const geminiProvider: AiProvider = {
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }],
       })),
-      { role: "user", parts: [{ text: options.userPrompt }] },
+      { role: "user", parts: buildGeminiUserParts(options.userPrompt, options.images) },
     ];
 
     const response = await fetch(endpoint, {

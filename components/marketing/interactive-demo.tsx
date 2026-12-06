@@ -14,10 +14,11 @@ import { PLAN_TIERS, type PlanTierId } from "@/constants/plans";
 
 const PLAYGROUND_MODES = {
   copilot: {
-    label: "AI Copilot (RAG)",
-    prompt: "Summarize @Q4-Launch-Spec blockers and assign owners.",
+    label: "Multimodal Copilot (@RAG)",
+    prompt:
+      "Review @Q4-Launch-Spec + attached architecture-diagram.png & route.ts -> Export PDF audit.",
     output:
-      "Grounded against [1] Q4 Launch Engineering Spec:\n• Streaming ReadableStream endpoint verified\n• Remaining blocker: Stripe webhook secret in production\n• Suggested owner: Platform Lead (Est. 3h)",
+      "Grounded against [1] Q4 Launch Spec + Vision OCR:\n• Extracted 3 diagram bottlenecks & 2 auth edge cases\n• Severity-ranked findings + refactored TypeScript diff ready\n• Exported via one-click PDF Report & saved to Smart Docs",
   },
   tasks: {
     label: "Task Orchestrator",
@@ -233,24 +234,24 @@ export function FaqAccordion() {
 export function FeatureBento() {
   const features = [
     {
-      title: "Context-Aware AI Copilot",
-      desc: "Attach internal @docs and @tasks directly into streaming prompts with grounded citations.",
+      title: "Multimodal Vision & OCR Engine",
+      desc: "Paste or drop book photos, handwritten notes, diagrams, PDFs, DOCX, CSV, JSON, and code files for instant OCR, visual debugging, and deep analysis.",
+      icon: Sparkles,
+    },
+    {
+      title: "Context-Aware @Mention Copilot",
+      desc: "Tag any @doc or @task to inject its full committed content and saved AI artifacts into the model context with zero-hallucination citations.",
       icon: Bot,
     },
     {
-      title: "Smart Docs Knowledge Base",
-      desc: "Versioned Markdown docs with one-click AI rewrite, summary, translation, and action extraction.",
+      title: "One-Click PDF & Code Review Reports",
+      desc: "Generate severity-ranked code audits and export formatted PDF reports, Markdown (.md), raw code, or save directly into Smart Docs.",
       icon: FileText,
     },
     {
-      title: "AI Task Orchestrator",
-      desc: "Convert high-level engineering goals into prioritized Kanban tasks with effort estimates.",
+      title: "AI Smart Docs & Kanban Automation",
+      desc: "Auto-titling Markdown editor with version history, instant summarization/translation, and automated goal-to-Kanban task breakdown.",
       icon: CheckSquare,
-    },
-    {
-      title: "Prompt Workflow Studio",
-      desc: "Save, share, and execute reusable multi-step AI chains across your organization.",
-      icon: Workflow,
     },
   ];
 

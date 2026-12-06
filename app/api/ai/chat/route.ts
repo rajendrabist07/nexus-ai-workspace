@@ -242,6 +242,14 @@ export async function POST(request: Request) {
         let finalProvider = provider.name;
         let finalEngineLabel = initialEngineLabel;
 
+        const imageAttachments = attachments
+          .filter((a) => a.kind === "image" && typeof a.dataUrl === "string")
+          .map((a) => ({
+            name: a.name,
+            mimeType: a.mimeType,
+            dataUrl: a.dataUrl as string,
+          }));
+
         try {
           for await (const chunk of streamAiCompletion({
             model,
@@ -249,6 +257,7 @@ export async function POST(request: Request) {
             userPrompt: message,
             history,
             citations,
+            images: imageAttachments,
             signal: request.signal,
             timeoutMs: 30_000,
           })) {
