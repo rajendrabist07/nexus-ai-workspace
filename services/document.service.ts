@@ -7,6 +7,10 @@ import {
   withPublicDocContext,
   withWorkspaceContext,
 } from "@/lib/prisma/tenant-dal";
+import {
+  inferDocumentTitle,
+  shouldAutoInferTitle,
+} from "@/lib/document-utils";
 import type {
   CreateDocumentInput,
   SaveDocumentArtifactInput,
@@ -116,6 +120,13 @@ export async function updateDocument(
     );
   }
 
+  const nextContent = input.content ?? existing.content;
+  const candidateTitle = input.title ?? existing.title;
+  const inferredTitle = shouldAutoInferTitle(candidateTitle, nextContent)
+    ? inferDocumentTitle(nextContent)
+    : null;
+  const resolvedTitle = inferredTitle ?? candidateTitle;
+
   const publicSlug =
     input.isPublic === true && !existing.publicSlug
       ? crypto.randomBytes(6).toString("hex")
@@ -132,8 +143,8 @@ export async function updateDocument(
           : {}),
       },
       data: {
-        title: input.title ?? existing.title,
-        content: input.content ?? existing.content,
+        title: resolvedTitle,
+        content: nextContent,
         isPublic: input.isPublic ?? existing.isPublic,
         publicSlug,
         version: { increment: 1 },

@@ -46,7 +46,9 @@ export async function createTaskAction(input: CreateTaskInput) {
       "content:write",
     );
     const task = await createTask(user.id, parsed.data);
+    revalidatePath("/", "layout");
     revalidatePath("/tasks");
+    revalidatePath("/copilot");
     revalidatePath("/");
     return { success: true, data: task };
   } catch (error) {
@@ -74,7 +76,9 @@ export async function updateTaskAction(input: UpdateTaskInput) {
       "content:write",
     );
     const task = await updateTask(parsed.data, user.id);
+    revalidatePath("/", "layout");
     revalidatePath("/tasks");
+    revalidatePath("/copilot");
     revalidatePath("/");
     return { success: true, data: task };
   } catch (error) {
@@ -102,7 +106,10 @@ export async function deleteTaskAction(workspaceId: string, taskId: string) {
       "content:write",
     );
     await deleteTask(parsed.data.workspaceId, parsed.data.id, user.id);
+    revalidatePath("/", "layout");
     revalidatePath("/tasks");
+    revalidatePath("/copilot");
+    revalidatePath("/");
     return { success: true };
   } catch (error) {
     return { success: false, error: toActionError(error) };
@@ -177,7 +184,9 @@ export async function commitOrchestratedTasksAction(
       "content:write",
     );
     const tasks = await commitOrchestratedTasks(user.id, parsed.data);
+    revalidatePath("/", "layout");
     revalidatePath("/tasks");
+    revalidatePath("/copilot");
     revalidatePath("/");
     return { success: true, data: tasks };
   } catch (error) {
@@ -225,7 +234,9 @@ export async function breakdownGoalAction(input: {
       "ai:execute",
     );
     const tasks = await orchestrateGoalIntoTasks(user.id, parsed.data);
+    revalidatePath("/", "layout");
     revalidatePath("/tasks");
+    revalidatePath("/copilot");
     revalidatePath("/");
     return { success: true, data: tasks };
   } catch (error) {

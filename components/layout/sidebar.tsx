@@ -60,11 +60,22 @@ export default function Sidebar({
       className={cn(
         "border-border bg-card text-card-foreground flex-col border-r transition-all duration-200",
         mobile ? "flex h-full w-full" : "hidden md:flex",
-        !mobile && (isCollapsed ? "w-18" : "w-64"),
+        !mobile && (isCollapsed ? "w-[72px]" : "w-64"),
       )}
     >
-      <div className="border-border flex h-16 items-center justify-between border-b px-4">
-        <Link href="/" onClick={onNavigate} className="overflow-hidden">
+      <div
+        className={cn(
+          "border-border flex border-b",
+          isCollapsed
+            ? "flex-col items-center justify-center gap-1.5 px-2 py-2.5"
+            : "h-16 flex-row items-center justify-between px-4",
+        )}
+      >
+        <Link
+          href="/"
+          onClick={onNavigate}
+          className={cn("overflow-hidden", isCollapsed && "flex justify-center")}
+        >
           <BrandLogo showText={!isCollapsed} />
         </Link>
         {!mobile && (
@@ -112,7 +123,8 @@ export default function Sidebar({
               onClick={onNavigate}
               title={isCollapsed ? item.title : undefined}
               className={cn(
-                "flex min-h-11 items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition",
+                "group relative flex min-h-11 items-center rounded-lg py-2.5 text-sm font-medium transition",
+                isCollapsed ? "justify-center px-0" : "justify-between px-3",
                 active
                   ? "bg-secondary text-brand border-border border"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -125,6 +137,14 @@ export default function Sidebar({
               {!isCollapsed && item.badge && (
                 <span className="border-border bg-secondary rounded border px-1.5 py-0.5 font-mono text-[10px]">
                   {item.badge}
+                </span>
+              )}
+              {isCollapsed && (
+                <span
+                  role="tooltip"
+                  className="border-border bg-popover text-popover-foreground pointer-events-none absolute left-full z-50 ml-2.5 whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium opacity-0 shadow-md transition-opacity group-hover:opacity-100"
+                >
+                  {item.title}
                 </span>
               )}
             </Link>

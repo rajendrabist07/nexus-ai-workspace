@@ -5,6 +5,7 @@ export interface AiCitation {
   id: string;
   title: string;
   excerpt: string;
+  fullContext?: string;
   snippetRange?: string;
 }
 

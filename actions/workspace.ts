@@ -10,6 +10,7 @@ import {
 import { requireWorkspacePermission, requireWorkspaceRole } from "@/services/authz.service";
 import {
   createWorkspaceForUser,
+  deleteWorkspace,
   getWorkspaceBySlug,
   inviteWorkspaceMember,
 } from "@/services/workspace.service";
@@ -40,6 +41,7 @@ export async function createWorkspaceAction(input: {
   }
 
   const workspace = await createWorkspaceForUser(user.id, parsed.data);
+  revalidatePath("/", "layout");
   revalidatePath("/workspace");
   revalidatePath("/");
   return { success: true, data: workspace };
@@ -102,11 +104,46 @@ export async function resetDemoDataAction(workspaceId: string) {
   try {
     await requireWorkspaceRole(user.id, parsed.data.workspaceId, "OWNER");
     await resetDemoWorkspaceData(parsed.data.workspaceId, user.id);
+    revalidatePath("/", "layout");
     revalidatePath("/");
     revalidatePath("/documents");
     revalidatePath("/tasks");
     revalidatePath("/workflows");
     revalidatePath("/settings");
+    return { success: true };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : MESSAGES.AUTH.FORBIDDEN,
+    };
+  }
+}
+
+const deleteWorkspaceSchema = z.object({
+  workspaceId: z.string().min(1),
+});
+
+export async function deleteWorkspaceAction(workspaceId: string) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { success: false, error: MESSAGES.AUTH.UNAUTHORIZED };
+  }
+
+  const parsed = deleteWorkspaceSchema.safeParse({ workspaceId });
+  if (!parsed.success) {
+    return { success: false, error: MESSAGES.GENERIC.VALIDATION_FAILED };
+  }
+
+  try {
+    await deleteWorkspace(user.id, parsed.data.workspaceId);
+    revalidatePath("/", "layout");
+    revalidatePath("/workspace");
+    revalidatePath("/settings");
+    revalidatePath("/documents");
+    revalidatePath("/tasks");
+    revalidatePath("/copilot");
+    revalidatePath("/workflows");
+    revalidatePath("/");
     return { success: true };
   } catch (error) {
     return {

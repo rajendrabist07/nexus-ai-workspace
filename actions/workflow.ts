@@ -41,6 +41,7 @@ export async function createWorkflowAction(input: {
       "content:write",
     );
     const wf = await createWorkflow(user.id, parsed.data);
+    revalidatePath("/", "layout");
     revalidatePath("/workflows");
     return { success: true, data: wf };
   } catch (error) {
@@ -88,8 +89,10 @@ export async function runWorkflowAction(input: {
       "ai:execute",
     );
     const result = await executeWorkflow(user.id, parsed.data);
+    revalidatePath("/", "layout");
     revalidatePath("/workflows");
     revalidatePath("/settings");
+    revalidatePath("/");
     return { success: true, data: result };
   } catch (error) {
     return { success: false, error: toActionError(error) };

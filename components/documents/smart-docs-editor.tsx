@@ -36,6 +36,7 @@ import {
 } from "@/actions/task";
 import { apiConfig } from "@/config/api";
 import { computeLineDiff } from "@/lib/diff";
+import { inferDocumentTitle, shouldAutoInferTitle } from "@/lib/document-utils";
 import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
 
 interface DocItem {
@@ -204,10 +205,15 @@ export function SmartDocsEditor({
   async function persistChanges(docId: string, nextTitle: string, nextContent: string) {
     setSaveState("saving");
     const currentDoc = docs.find((d) => d.id === docId);
+    const autoTitle = shouldAutoInferTitle(nextTitle, nextContent)
+      ? inferDocumentTitle(nextContent)
+      : null;
+    const effectiveTitle = autoTitle ?? nextTitle;
+
     const res = await updateDocumentAction({
       id: docId,
       workspaceId,
-      title: nextTitle,
+      title: effectiveTitle,
       content: nextContent,
       expectedVersion: currentDoc?.version,
     });
@@ -218,7 +224,11 @@ export function SmartDocsEditor({
     }
     const updated = res.data as DocItem;
     setDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+    if (updated.id === selectedId && updated.title !== title) {
+      setTitle(updated.title);
+    }
     setSaveState("saved");
+    router.refresh();
   }
 
   function scheduleAutosave(docId: string, nextTitle: string, nextContent: string) {

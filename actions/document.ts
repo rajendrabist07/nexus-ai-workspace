@@ -44,8 +44,9 @@ export async function createDocumentAction(input: {
       "content:write",
     );
     const doc = await createDocument(user.id, parsed.data);
+    revalidatePath("/", "layout");
     revalidatePath("/documents");
-    revalidatePath("/");
+    revalidatePath("/copilot");
     return { success: true, data: doc };
   } catch (error) {
     return { success: false, error: toActionError(error) };
@@ -79,7 +80,9 @@ export async function updateDocumentAction(input: {
       "content:write",
     );
     const doc = await updateDocument(user.id, parsed.data);
+    revalidatePath("/", "layout");
     revalidatePath("/documents");
+    revalidatePath("/copilot");
     return { success: true, data: doc };
   } catch (error) {
     return { success: false, error: toActionError(error) };
@@ -112,7 +115,9 @@ export async function deleteDocumentAction(
       "content:write",
     );
     await deleteDocument(parsed.data.workspaceId, parsed.data.id, user.id);
+    revalidatePath("/", "layout");
     revalidatePath("/documents");
+    revalidatePath("/copilot");
     return { success: true };
   } catch (error) {
     return { success: false, error: toActionError(error) };

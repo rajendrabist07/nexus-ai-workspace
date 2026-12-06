@@ -78,7 +78,23 @@ const STARTER_PROMPTS = [
   "Audit our current tasks and suggest what to ship first",
 ];
 
-export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
+export function CopilotChat({
+  workspaceId,
+  docs: initialDocs,
+  tasks: initialTasks,
+}: CopilotChatProps) {
+  const [docs, setDocs] = useState(initialDocs);
+  const [tasks, setTasks] = useState(initialTasks);
+  const [prevInitialDocs, setPrevInitialDocs] = useState(initialDocs);
+  const [prevInitialTasks, setPrevInitialTasks] = useState(initialTasks);
+  if (initialDocs !== prevInitialDocs) {
+    setPrevInitialDocs(initialDocs);
+    setDocs(initialDocs);
+  }
+  if (initialTasks !== prevInitialTasks) {
+    setPrevInitialTasks(initialTasks);
+    setTasks(initialTasks);
+  }
   const [model, setModel] = useState<string>(apiConfig.ai.defaultModel);
   const [input, setInput] = useState("");
   const [mentions, setMentions] = useState<ContextItem[]>([]);
@@ -134,6 +150,33 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
 
   useEffect(() => {
     let active = true;
+    const refreshContext = () => {
+      fetch(`/api/ai/context?workspaceId=${encodeURIComponent(workspaceId)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then(
+          (
+            json: {
+              success?: boolean;
+              data?: {
+                docs: Array<{ id: string; title: string }>;
+                tasks: Array<{ id: string; title: string }>;
+              };
+            } | null,
+          ) => {
+            if (active && json?.success && json.data) {
+              setDocs(json.data.docs);
+              setTasks(json.data.tasks);
+            }
+          },
+        )
+        .catch(() => {
+          // Non-blocking context sync
+        });
+    };
+
+    refreshContext();
+    window.addEventListener("focus", refreshContext);
+
     fetch(`/api/ai/threads?workspaceId=${encodeURIComponent(workspaceId)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((json: { success?: boolean; data?: ThreadSummary[] } | null) => {
@@ -146,6 +189,7 @@ export function CopilotChat({ workspaceId, docs, tasks }: CopilotChatProps) {
       });
     return () => {
       active = false;
+      window.removeEventListener("focus", refreshContext);
       abortControllerRef.current?.abort();
     };
   }, [workspaceId]);

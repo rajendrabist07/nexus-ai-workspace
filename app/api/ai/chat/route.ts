@@ -100,15 +100,37 @@ export async function POST(request: Request) {
           if (mention.type === "doc") {
             const doc = await tx.document.findFirst({
               where: { id: mention.id, workspaceId, deletedAt: null },
+              include: {
+                artifacts: {
+                  orderBy: { createdAt: "desc" },
+                  take: 3,
+                  select: { kind: true, targetLanguage: true, content: true },
+                },
+              },
             });
             if (doc) {
               const sliceEnd = Math.min(400, doc.content.length);
+              const artifactNote =
+                doc.artifacts.length > 0
+                  ? "\n\n[Saved AI Artifacts]\n" +
+                    doc.artifacts
+                      .map(
+                        (a) =>
+                          `(${a.kind}${a.targetLanguage ? ` - ${a.targetLanguage}` : ""}): ${a.content}`,
+                      )
+                      .join("\n")
+                  : "";
+              const fullContext = `${doc.content}${artifactNote}`;
               fetchedCitations.push({
                 type: "doc",
                 id: doc.id,
                 title: doc.title,
                 excerpt: doc.content.slice(0, sliceEnd),
-                snippetRange: `chars 0-${sliceEnd}`,
+                fullContext,
+                snippetRange:
+                  doc.content.length <= 400
+                    ? `full doc (${doc.content.length} chars)`
+                    : `full doc (${doc.content.length} chars, preview 0-${sliceEnd})`,
               });
             }
           } else if (mention.type === "task") {
@@ -118,11 +140,13 @@ export async function POST(request: Request) {
             if (task) {
               const desc = task.description ?? "";
               const excerpt = `${task.status} • ${task.priority} • ${desc.slice(0, 300)}`;
+              const fullContext = `Status: ${task.status}\nPriority: ${task.priority}\nEstimated Hours: ${task.estimatedHours ?? "unset"}\nDescription:\n${desc}`;
               fetchedCitations.push({
                 type: "task",
                 id: task.id,
                 title: task.title,
                 excerpt,
+                fullContext,
                 snippetRange: `status:${task.status}`,
               });
             }
@@ -182,13 +206,19 @@ export async function POST(request: Request) {
       }));
 
     const allowedCitationIds = new Set(citations.map((c) => c.id));
-    const verifiedCitations = filterVerifiedCitations(
+    const verifiedCitationsWithContext = filterVerifiedCitations(
       citations,
       allowedCitationIds,
     );
+    const verifiedCitations: AiCitation[] = verifiedCitationsWithContext.map(
+      ({ fullContext: _omit, ...rest }) => {
+        void _omit;
+        return rest;
+      },
+    );
 
     const systemPrompt = buildCopilotSystemPrompt(
-      verifiedCitations,
+      verifiedCitationsWithContext,
       attachments,
     );
     const encoder = new TextEncoder();

@@ -59,10 +59,11 @@ function buildDeterministicResponse(
     citations.length > 0
       ? `\n\n### Grounded Workspace References\n` +
         citations
-          .map(
-            (c, i) =>
-              `- **[${i + 1}] ${c.title}** (\`${c.type}\`): ${c.excerpt.slice(0, 140)}${c.excerpt.length > 140 ? "..." : ""}`,
-          )
+          .map((c, i) => {
+            const sourceText = (c.fullContext ?? c.excerpt).trim();
+            const preview = sourceText.slice(0, 600);
+            return `- **[${i + 1}] ${c.title}** (\`${c.type}\`): ${preview}${sourceText.length > 600 ? "..." : ""}`;
+          })
           .join("\n")
       : "";
 

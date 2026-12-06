@@ -37,10 +37,14 @@ export function buildCopilotSystemPrompt(
 
   if (citations.length > 0) {
     const contextBlock = citations
-      .map(
-        (c, idx) =>
-          `<workspace_record index="${idx + 1}" type="${c.type}" id="${c.id}" title="${c.title.replace(/"/g, "'")}">\n${c.excerpt}\n</workspace_record>`,
-      )
+      .map((c, idx) => {
+        const rawBody = c.fullContext ?? c.excerpt;
+        const body =
+          rawBody.length > 16_000
+            ? `${rawBody.slice(0, 16_000)}\n[Document truncated to fit context budget]`
+            : rawBody;
+        return `<workspace_record index="${idx + 1}" type="${c.type}" id="${c.id}" title="${c.title.replace(/"/g, "'")}">\n${body}\n</workspace_record>`;
+      })
       .join("\n\n");
     parts.push(`<workspace_context>\n${contextBlock}\n</workspace_context>`);
   }
