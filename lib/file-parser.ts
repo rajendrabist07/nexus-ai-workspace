@@ -199,7 +199,7 @@ export async function extractPdfTextFromBytes(
   bytes: Uint8Array,
   onProgress?: ParseProgressCallback,
 ): Promise<string> {
-  onProgress?.({ percent: 15, stage: "Indexing PDF streams..." });
+  onProgress?.({ percent: 15, stage: "Extracting text..." });
   const latin1 = new TextDecoder("latin1").decode(bytes);
   const extractedChunks: string[] = [];
 
@@ -281,7 +281,7 @@ export async function extractPdfTextFromBytes(
     if (idx % 4 === 0) {
       if (onProgress && streamPositions.length > 0) {
         const pct = 20 + Math.round(((idx + 1) / streamPositions.length) * 68);
-        onProgress({ percent: Math.min(88, pct), stage: "Extracting PDF text..." });
+        onProgress({ percent: Math.min(88, pct), stage: "Extracting text..." });
       }
       await new Promise((r) => setTimeout(r, 0));
     }
@@ -293,7 +293,7 @@ export async function extractPdfTextFromBytes(
     if (direct) extractedChunks.push(direct);
   }
 
-  onProgress?.({ percent: 95, stage: "Finalizing document chunks..." });
+  onProgress?.({ percent: 95, stage: "Indexing context..." });
   return extractedChunks.join("\n\n").trim();
 }
 

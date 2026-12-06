@@ -213,7 +213,7 @@ export function TeamBillingPanel({
                 className="border-border bg-secondary hover:bg-accent inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>{resettingQuota ? "Resetting..." : "Reset Demo Usage"}</span>
+                <span>{resettingQuota ? "Resetting..." : "Reset Demo Quota"}</span>
               </button>
             </div>
           </div>

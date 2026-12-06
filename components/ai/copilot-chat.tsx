@@ -14,6 +14,8 @@ import {
 } from "react";
 import Link from "next/link";
 import {
+  Archive,
+  ArchiveRestore,
   Bot,
   Check,
   CheckSquare,
@@ -114,6 +116,35 @@ export function CopilotChat({
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
+  const [archivedIds, setArchivedIds] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(
+        `nexus:archived-threads:${workspaceId}`,
+      );
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showArchived, setShowArchived] = useState(false);
+
+  function toggleArchiveThread(id: string) {
+    setArchivedIds((prev) => {
+      const next = prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : [...prev, id];
+      try {
+        window.localStorage.setItem(
+          `nexus:archived-threads:${workspaceId}`,
+          JSON.stringify(next),
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
   const [isDragging, setIsDragging] = useState(false);
   const [attachingFiles, setAttachingFiles] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{
@@ -803,17 +834,36 @@ export function CopilotChat({
         </div>
 
         <div>
-          <p className="text-muted-foreground flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase">
-            <History className="h-3.5 w-3.5" />
-            <span>Recent Threads</span>
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-muted-foreground flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase">
+              <History className="h-3.5 w-3.5" />
+              <span>Recent Threads</span>
+            </p>
+            {archivedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowArchived((s) => !s)}
+                className="text-muted-foreground hover:text-foreground text-[10px] underline underline-offset-2"
+              >
+                {showArchived
+                  ? "Hide archived"
+                  : `Archived (${archivedIds.length})`}
+              </button>
+            )}
+          </div>
           <div className="mt-2 max-h-36 space-y-1 overflow-y-auto">
-            {threads.length === 0 ? (
+            {threads.filter((t) =>
+              showArchived ? true : !archivedIds.includes(t.id),
+            ).length === 0 ? (
               <p className="text-muted-foreground text-xs">
                 No saved threads yet.
               </p>
             ) : (
-              threads.map((t) => (
+              threads
+                .filter((t) =>
+                  showArchived ? true : !archivedIds.includes(t.id),
+                )
+                .map((t) => (
                 <div
                   key={t.id}
                   className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs transition ${
@@ -859,6 +909,27 @@ export function CopilotChat({
                         className="text-muted-foreground hover:text-foreground shrink-0 opacity-70 group-hover:opacity-100"
                       >
                         <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleArchiveThread(t.id)}
+                        aria-label={
+                          archivedIds.includes(t.id)
+                            ? `Restore thread ${t.title}`
+                            : `Archive thread ${t.title}`
+                        }
+                        title={
+                          archivedIds.includes(t.id)
+                            ? "Restore thread"
+                            : "Hide / archive thread"
+                        }
+                        className="text-muted-foreground hover:text-foreground shrink-0 opacity-70 group-hover:opacity-100"
+                      >
+                        {archivedIds.includes(t.id) ? (
+                          <ArchiveRestore className="h-3 w-3" />
+                        ) : (
+                          <Archive className="h-3 w-3" />
+                        )}
                       </button>
                       <button
                         type="button"

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   closeE2EPrisma,
   countUsageLogs,
+  getOwnerWorkspaceIdByEmail,
   seedOwnerViewerAndSecondWorkspace,
   setWorkspaceCreditsExhausted,
 } from "./fixtures";
@@ -105,28 +106,23 @@ test.describe("Nexus AI Workspace E2E", () => {
     await page.waitForURL(/\/documents\?docId=/, { timeout: 10_000 });
 
     // 4. Credit exhaustion: set workspace to 0 remaining credits, trigger Copilot, assert clear error & no new charge
-    const seed = await seedOwnerViewerAndSecondWorkspace({
-      ownerEmail,
-      viewerEmail: ownerEmail,
-    }).catch(() => null);
+    const ownerWorkspaceId = await getOwnerWorkspaceIdByEmail(ownerEmail);
+    await setWorkspaceCreditsExhausted(ownerWorkspaceId);
+    const beforeLogs = await countUsageLogs(ownerWorkspaceId);
 
-    // Use owner's workspace directly via helper
-    if (seed) {
-      await setWorkspaceCreditsExhausted(seed.ownerWorkspaceId);
-      const beforeLogs = await countUsageLogs(seed.ownerWorkspaceId);
+    await page.goto("/copilot");
+    await page
+      .getByPlaceholder(/Message Copilot/i)
+      .fill("Should fail due to 0 credits");
+    await page.getByRole("button", { name: /^Send$/i }).click();
+    await expect(
+      page.getByText(/quota reached|upgrade your plan/i).first(),
+    ).toBeVisible({
+      timeout: 15_000,
+    });
 
-      await page.goto("/copilot");
-      await page
-        .getByPlaceholder(/Message Copilot/i)
-        .fill("Should fail due to 0 credits");
-      await page.getByRole("button", { name: /^Send$/i }).click();
-      await expect(page.getByText(/quota|credit|exhausted|upgrade/i).first()).toBeVisible({
-        timeout: 15_000,
-      });
-
-      const afterLogs = await countUsageLogs(seed.ownerWorkspaceId);
-      expect(afterLogs).toBe(beforeLogs);
-    }
+    const afterLogs = await countUsageLogs(ownerWorkspaceId);
+    expect(afterLogs).toBe(beforeLogs);
   });
 
   test("RBAC & isolation: VIEWER is blocked in UI and 403 on API; cross-workspace returns 403/404", async ({

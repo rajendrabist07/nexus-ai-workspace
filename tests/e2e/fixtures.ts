@@ -77,6 +77,20 @@ export async function seedOwnerViewerAndSecondWorkspace(params: {
   };
 }
 
+export async function getOwnerWorkspaceIdByEmail(
+  ownerEmail: string,
+): Promise<string> {
+  const prisma = getE2EPrisma();
+  const owner = await prisma.user.findUniqueOrThrow({
+    where: { email: ownerEmail },
+  });
+  const membership = await prisma.membership.findFirstOrThrow({
+    where: { userId: owner.id, role: "OWNER" },
+    orderBy: { joinedAt: "desc" },
+  });
+  return membership.workspaceId;
+}
+
 export async function setWorkspaceCreditsExhausted(workspaceId: string) {
   const prisma = getE2EPrisma();
   const sub = await prisma.subscription.findUniqueOrThrow({

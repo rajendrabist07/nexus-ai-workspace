@@ -37,10 +37,10 @@ export const PLAN_TIERS = {
     maxWorkspaces: 100,
     features: [
       "50,000 AI credits / month",
-      "Dedicated VPC & PrivateLink isolation",
-      "Custom SLA (99.99% Uptime) & SOC2 Readiness",
+      "Dedicated VPC Isolation & PrivateLink",
+      "Custom SLA Guarantees (99.99%) & SOC2 Readiness",
+      "High-Throughput Token Pipelines",
       "RBAC roles (OWNER > ADMIN > MEMBER > VIEWER)",
-      "Per-user & per-workspace rate limits",
     ],
   },
 } as const;
