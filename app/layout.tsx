@@ -27,8 +27,10 @@ export const metadata: Metadata = {
   },
   description: siteConfig.description,
   keywords: [...siteConfig.keywords],
-  authors: [{ name: siteConfig.creator }],
+  applicationName: siteConfig.name,
+  authors: [{ name: siteConfig.creator, url: siteConfig.githubUrl }],
   creator: siteConfig.creator,
+  publisher: siteConfig.creator,
   manifest: "/site.webmanifest",
   alternates: {
     canonical: "/",
@@ -56,9 +58,12 @@ export const metadata: Metadata = {
     images: ["/opengraph-image"],
   },
   icons: {
-    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon", sizes: "32x32", type: "image/png" },
+    ],
     apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
-    shortcut: ["/icon.svg"],
+    shortcut: ["/icon"],
   },
   robots: {
     index: true,

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowRight, Check, Minus, ShieldCheck } from "lucide-react";
 import { siteConfig } from "@/config/site";
 import { marketingNav } from "@/config/navigation";
+import { buildLandingJsonLdGraph } from "@/lib/seo/schema";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import {
   FaqAccordion,
@@ -512,20 +513,7 @@ function ArchitectureDiagrams() {
 }
 
 export function MarketingView() {
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    name: siteConfig.name,
-    applicationCategory: "BusinessApplication",
-    operatingSystem: "Web",
-    description: siteConfig.description,
-    url: siteConfig.url,
-    offers: {
-      "@type": "Offer",
-      price: "0",
-      priceCurrency: "USD",
-    },
-  };
+  const jsonLd = buildLandingJsonLdGraph();
 
   return (
     <div className="bg-background text-foreground min-h-screen">
@@ -728,13 +716,49 @@ export function MarketingView() {
         </section>
       </main>
 
-      <footer className="border-border border-t py-8">
+      <footer className="border-border border-t py-10">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 text-xs sm:flex-row sm:px-6">
-          <BrandLogo />
-          <p className="text-muted-foreground">
-            Nexus AI Workspace — Built with Next.js App Router, Prisma, and
-            Better Auth.
-          </p>
+          <div className="flex flex-col items-center gap-1 sm:items-start">
+            <BrandLogo />
+            <p className="text-muted-foreground">
+              Built by {siteConfig.creator} with Next.js App Router, Prisma, and
+              Better Auth.
+            </p>
+          </div>
+          <nav
+            aria-label="Footer navigation"
+            className="text-muted-foreground flex flex-wrap items-center justify-center gap-4"
+          >
+            <Link href="#features" className="hover:text-foreground transition">
+              Features
+            </Link>
+            <Link href="#pricing" className="hover:text-foreground transition">
+              Pricing
+            </Link>
+            <Link href="#faq" className="hover:text-foreground transition">
+              FAQ
+            </Link>
+            <Link href="/login" className="hover:text-foreground transition">
+              Sign In
+            </Link>
+            <Link href="/register" className="hover:text-foreground transition">
+              Get Started
+            </Link>
+            <a
+              href="/llms.txt"
+              className="hover:text-foreground font-mono transition"
+            >
+              llms.txt
+            </a>
+            <a
+              href={siteConfig.githubUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-foreground transition"
+            >
+              GitHub
+            </a>
+          </nav>
         </div>
       </footer>
     </div>

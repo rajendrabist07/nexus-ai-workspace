@@ -3,7 +3,7 @@ import { ImageResponse } from "next/og";
 export const runtime = "edge";
 
 export const alt =
-  "Nexus AI Workspace — Tenant-Isolated AI Collaborative Operating Ledger";
+  "Nexus AI Workspace — Enterprise Multimodal AI Workspace";
 export const size = {
   width: 1200,
   height: 630,
@@ -89,25 +89,25 @@ export default function OpenGraphImage() {
         <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
           <div
             style={{
-              fontSize: "62px",
+              fontSize: "60px",
               fontWeight: 700,
               lineHeight: 1.08,
               letterSpacing: "-0.03em",
               maxWidth: "960px",
             }}
           >
-            Docs, Tasks, and AI Workflows on One Tenant Ledger.
+            Enterprise Multimodal AI Workspace.
           </div>
           <div
             style={{
               fontSize: "25px",
               color: "#9ca3af",
-              maxWidth: "820px",
+              maxWidth: "880px",
               lineHeight: 1.4,
             }}
           >
-            Multi-tenant RBAC, atomic credit reservations, server-grounded RAG
-            citations, and deterministic streaming.
+            Universal context ingestion, zero-hallucination @RAG copilot,
+            atomic PDF deliverables, and multi-tenant RBAC.
           </div>
         </div>
 
@@ -120,13 +120,13 @@ export default function OpenGraphImage() {
             fontFamily: "monospace",
           }}
         >
-          <span>RBAC BOUNDARY</span>
+          <span>MULTIMODAL VISION</span>
           <span style={{ color: "#4b5563" }}>|</span>
-          <span>ATOMIC LEDGER</span>
+          <span>@RAG COPILOT</span>
           <span style={{ color: "#4b5563" }}>|</span>
-          <span>GROUNDED RAG</span>
+          <span>PDF ARTIFACTS</span>
           <span style={{ color: "#4b5563" }}>|</span>
-          <span>WORKFLOW STUDIO</span>
+          <span>RBAC LEDGER</span>
         </div>
       </div>
     ),

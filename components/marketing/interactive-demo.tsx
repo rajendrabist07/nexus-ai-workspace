@@ -11,6 +11,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { PLAN_TIERS, type PlanTierId } from "@/constants/plans";
+import { MARKETING_FAQS } from "@/lib/seo/schema";
 
 const PLAYGROUND_MODES = {
   copilot: {
@@ -34,20 +35,7 @@ const PLAYGROUND_MODES = {
   },
 } as const;
 
-const FAQS = [
-  {
-    q: "Does Nexus AI Workspace work without paid OpenAI or Gemini API keys?",
-    a: "Yes. Nexus includes a built-in deterministic streaming AI engine so Copilot, Smart Docs, Task Breakdown, and Workflow Studio work out-of-the-box for local development and evaluation. Add OPENAI_API_KEY or GEMINI_API_KEY anytime to route to live models.",
-  },
-  {
-    q: "How is multi-tenant data isolation enforced?",
-    a: "Every route handler and Server Action authenticates the session, calls requireWorkspaceRole(userId, workspaceId, minRole) against Membership, and scopes all Prisma queries by composite { id, workspaceId } keys. Cross-tenant isolation, VIEWER read-only enforcement, and concurrent credit deduction are verified in tests/security.integration.test.ts.",
-  },
-  {
-    q: "How are AI credits metered?",
-    a: "Each workspace has a dedicated Subscription record with monthly credit limits (250 on Starter, 5,000 on Pro, 50,000 on Enterprise) and an immutable UsageLog audit trail.",
-  },
-];
+const FAQS = MARKETING_FAQS;
 
 export function InteractivePlayground() {
   const [mode, setMode] = useState<keyof typeof PLAYGROUND_MODES>("copilot");

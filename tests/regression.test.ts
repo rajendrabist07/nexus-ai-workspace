@@ -11,6 +11,11 @@ import {
 import { extractPrimaryCodeOrRaw, markdownToPrintableHtml } from "../lib/export-report";
 import { classifyCopilotIntent, shouldRenderArtifactToolbar } from "../lib/ai/intent";
 import { calculateChatCreditCost } from "../constants/plans";
+import { resolveSiteUrl } from "../config/site";
+import { buildLlmsFull, buildLlmsSummary } from "../lib/seo/llms";
+import { buildLandingJsonLdGraph, MARKETING_FAQS } from "../lib/seo/schema";
+import robots from "../app/robots";
+import sitemap from "../app/sitemap";
 
 vi.mock("@/lib/prisma/client", () => ({
   prisma: {
@@ -341,5 +346,56 @@ describe("Conditional Artifact Intent & Calibrated Credit Metering", () => {
       "%PDF-1.4\n1 0 obj\n<< /Subtype /Image /Length 12 >>\nstream\n\x00\x01\x02\x03BINARY\nendstream\n2 0 obj\n<< /Length 30 >>\nstream\nBT\n(Resume Text) Tj\nET\nendstream",
     );
     await expect(extractPdfTextFromBytes(mixedPdf)).resolves.toBe("Resume Text");
+  });
+});
+
+describe("SEO, GEO & Edge Metadata Parity", () => {
+  it("resolves production site URL without localhost fallback in production", () => {
+    expect(resolveSiteUrl({ NODE_ENV: "production" } as NodeJS.ProcessEnv)).toBe(
+      "https://nexus-ai-workspace-iota.vercel.app",
+    );
+    expect(
+      resolveSiteUrl({
+        NODE_ENV: "production",
+        NEXT_PUBLIC_APP_URL: "https://custom.nexus.ai/",
+      } as NodeJS.ProcessEnv),
+    ).toBe("https://custom.nexus.ai");
+  });
+
+  it("exposes AI crawler rules in robots.txt and public routes in sitemap.xml", async () => {
+    const robotsConfig = robots();
+    const rules = Array.isArray(robotsConfig.rules)
+      ? robotsConfig.rules
+      : [robotsConfig.rules];
+    const agents = rules.map((r) => r.userAgent);
+    expect(agents).toContain("GPTBot");
+    expect(agents).toContain("ClaudeBot");
+    expect(agents).toContain("PerplexityBot");
+
+    const entries = await sitemap();
+    const urls = entries.map((e) => e.url);
+    expect(urls.some((u) => u.endsWith("/llms.txt"))).toBe(true);
+    expect(urls.some((u) => u.endsWith("/llms-full.txt"))).toBe(true);
+    expect(urls.some((u) => u.endsWith("/register"))).toBe(true);
+  });
+
+  it("generates llms.txt and JSON-LD @graph with FAQPage parity", () => {
+    const summary = buildLlmsSummary();
+    const full = buildLlmsFull();
+    expect(summary).toContain("Universal Context Ingestion");
+    expect(full).toContain("Sandbox Evaluator Pass");
+
+    const graph = buildLandingJsonLdGraph();
+    const types = graph["@graph"].map((node) => node["@type"]);
+    expect(types).toContain("Organization");
+    expect(types).toContain("WebSite");
+    expect(types).toContain("SoftwareApplication");
+    expect(types).toContain("FAQPage");
+    expect(types).toContain("BreadcrumbList");
+
+    const faqNode = graph["@graph"].find((n) => n["@type"] === "FAQPage") as {
+      mainEntity: Array<{ name: string }>;
+    };
+    expect(faqNode.mainEntity).toHaveLength(MARKETING_FAQS.length);
   });
 });

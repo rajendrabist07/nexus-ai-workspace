@@ -1,7 +1,39 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { getPublicDocumentBySlug } from "@/services/document.service";
 import { MarkdownRenderer } from "@/components/shared/markdown-renderer";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const doc = await getPublicDocumentBySlug(slug);
+  if (!doc) {
+    return {
+      title: "Shared Document",
+      robots: { index: false, follow: false },
+    };
+  }
+  const summary = doc.content
+    .replace(/[#>*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 155);
+
+  return {
+    title: doc.title,
+    description: summary || `Public shared Smart Doc from ${doc.workspace.name}.`,
+    alternates: { canonical: `/docs/${encodeURIComponent(slug)}` },
+    openGraph: {
+      title: doc.title,
+      description: summary || `Shared Smart Doc from ${doc.workspace.name}`,
+      type: "article",
+    },
+  };
+}
 
 export default async function PublicDocumentPage({
   params,
