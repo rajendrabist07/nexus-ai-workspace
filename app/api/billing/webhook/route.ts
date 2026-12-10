@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { env } from "@/lib/env";
+import { parseJsonBody } from "@/lib/http";
 import { upgradeWorkspacePlan } from "@/services/billing.service";
 import { logger } from "@/lib/logger";
 
@@ -35,8 +36,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
-    const parsed = webhookSchema.safeParse(body);
+    const jsonBody = await parseJsonBody(request);
+    if (!jsonBody.ok) return jsonBody.response;
+    const parsed = webhookSchema.safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json(
         { success: false, message: "Invalid webhook payload" },

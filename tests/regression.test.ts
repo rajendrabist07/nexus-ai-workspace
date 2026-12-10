@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { inferDocumentTitle, shouldAutoInferTitle } from "../lib/document-utils";
 import { buildCopilotSystemPrompt } from "../lib/ai/prompts";
-import { generateAiCompletion } from "../lib/ai/providers";
+import {
+  generateAiCompletion,
+  getCircuitBreakerState,
+  isProviderCircuitOpen,
+  recordProviderFailure,
+  recordProviderSuccess,
+  resetCircuitBreakers,
+} from "../lib/ai/providers";
+import { parseJsonBody } from "../lib/http";
 import { aiChatRequestSchema } from "../lib/validations/ai";
 import {
   extractDocxTextFromBytes,
@@ -397,5 +405,48 @@ describe("SEO, GEO & Edge Metadata Parity", () => {
       mainEntity: Array<{ name: string }>;
     };
     expect(faqNode.mainEntity).toHaveLength(MARKETING_FAQS.length);
+  });
+});
+
+describe("AI Provider Circuit Breaker & Malformed JSON Boundary", () => {
+  it("opens circuit after 3 consecutive failures and closes on success/reset", () => {
+    resetCircuitBreakers();
+    expect(getCircuitBreakerState("gemini")).toBe("CLOSED");
+    expect(isProviderCircuitOpen("gemini")).toBe(false);
+
+    recordProviderFailure("gemini");
+    recordProviderFailure("gemini");
+    expect(getCircuitBreakerState("gemini")).toBe("CLOSED");
+
+    recordProviderFailure("gemini");
+    expect(getCircuitBreakerState("gemini")).toBe("OPEN");
+    expect(isProviderCircuitOpen("gemini")).toBe(true);
+
+    recordProviderSuccess("gemini");
+    expect(getCircuitBreakerState("gemini")).toBe("CLOSED");
+  });
+
+  it("returns 400 Bad Request on malformed JSON bodies instead of throwing 500", async () => {
+    const badReq = new Request("http://localhost/api/test", {
+      method: "POST",
+      body: "{not valid json",
+      headers: { "Content-Type": "application/json" },
+    });
+    const badRes = await parseJsonBody(badReq);
+    expect(badRes.ok).toBe(false);
+    if (!badRes.ok) {
+      expect(badRes.response.status).toBe(400);
+    }
+
+    const goodReq = new Request("http://localhost/api/test", {
+      method: "POST",
+      body: JSON.stringify({ hello: "nexus" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    const goodRes = await parseJsonBody(goodReq);
+    expect(goodRes.ok).toBe(true);
+    if (goodRes.ok) {
+      expect(goodRes.data).toEqual({ hello: "nexus" });
+    }
   });
 });

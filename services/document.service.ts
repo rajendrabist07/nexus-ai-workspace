@@ -21,10 +21,20 @@ export async function getDocumentsByWorkspace(
   workspaceId: string,
   userId?: string,
 ) {
-  if (userId) {
-    await requireWorkspaceRole(userId, workspaceId, "VIEWER");
-  }
   try {
+    if (userId) {
+      return await withWorkspaceContext(
+        { userId, workspaceId, minRole: "VIEWER" },
+        (tx) =>
+          tx.document.findMany({
+            where: { workspaceId, deletedAt: null },
+            orderBy: { updatedAt: "desc" },
+            include: {
+              author: { select: { name: true, email: true } },
+            },
+          }),
+      );
+    }
     return await prisma.document.findMany({
       where: { workspaceId, deletedAt: null },
       orderBy: { updatedAt: "desc" },
@@ -33,6 +43,7 @@ export async function getDocumentsByWorkspace(
       },
     });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     logger.warn("Failed to fetch documents", "document.service", {
       error: String(error),
     });

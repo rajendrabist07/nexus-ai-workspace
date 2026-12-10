@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth-session";
+import { parseJsonBody } from "@/lib/http";
 import {
   createWorkspaceForUser,
   getWorkspaceBySlug,
@@ -42,8 +43,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
-    const result = createWorkspaceSchema.safeParse(body);
+    const jsonBody = await parseJsonBody(request);
+    if (!jsonBody.ok) return jsonBody.response;
+    const result = createWorkspaceSchema.safeParse(jsonBody.data);
 
     if (!result.success) {
       return NextResponse.json(

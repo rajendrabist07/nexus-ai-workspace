@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth-session";
-import { prisma } from "@/lib/prisma/client";
+import { parseJsonBody } from "@/lib/http";
 import { withWorkspaceContext } from "@/lib/prisma/tenant-dal";
 import {
   parseWorkflowSteps,
@@ -95,8 +95,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
-    const parsed = runWorkflowSchema.safeParse(body);
+    const jsonBody = await parseJsonBody(request);
+    if (!jsonBody.ok) return jsonBody.response;
+    const parsed = runWorkflowSchema.safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json(
         {
@@ -154,17 +155,21 @@ export async function POST(request: Request) {
       credits: cost,
     });
 
-    const run = await prisma.workflowRun.create({
-      data: {
-        workflowId: workflow.id,
-        workspaceId,
-        userId: user.id,
-        status: "RUNNING",
-        input,
-        outputsJson: "[]",
-        creditsUsed: cost,
-      },
-    });
+    const run = await withWorkspaceContext(
+      { userId: user.id, workspaceId, permission: "ai:execute" },
+      (tx) =>
+        tx.workflowRun.create({
+          data: {
+            workflowId: workflow.id,
+            workspaceId,
+            userId: user.id,
+            status: "RUNNING",
+            input,
+            outputsJson: "[]",
+            creditsUsed: cost,
+          },
+        }),
+    );
 
     const encoder = new TextEncoder();
 
@@ -244,18 +249,22 @@ export async function POST(request: Request) {
             tokens: totalTokens,
           });
 
-          await prisma.workflowRun.updateMany({
-            where: { id: run.id, workspaceId },
-            data: {
-              status: "COMPLETED",
-              outputsJson: JSON.stringify(outputs),
+          await withWorkspaceContext(
+            { userId: user.id, workspaceId, permission: "ai:execute" },
+            async (tx) => {
+              await tx.workflowRun.updateMany({
+                where: { id: run.id, workspaceId },
+                data: {
+                  status: "COMPLETED",
+                  outputsJson: JSON.stringify(outputs),
+                },
+              });
+              await tx.aiWorkflow.updateMany({
+                where: { id: workflow.id, workspaceId },
+                data: { runCount: { increment: 1 } },
+              });
             },
-          });
-
-          await prisma.aiWorkflow.updateMany({
-            where: { id: workflow.id, workspaceId },
-            data: { runCount: { increment: 1 } },
-          });
+          );
 
           sendEvent({
             type: "done",
@@ -274,16 +283,20 @@ export async function POST(request: Request) {
             usageLogId: reservation.id,
             credits: cost,
           });
-          await prisma.workflowRun.updateMany({
-            where: { id: run.id, workspaceId },
-            data: {
-              status: "FAILED",
-              outputsJson: JSON.stringify(outputs),
-              creditsUsed: 0,
-              failedStepIndex: currentStepIdx,
-              errorMessage: message,
-            },
-          });
+          await withWorkspaceContext(
+            { userId: user.id, workspaceId, permission: "ai:execute" },
+            (tx) =>
+              tx.workflowRun.updateMany({
+                where: { id: run.id, workspaceId },
+                data: {
+                  status: "FAILED",
+                  outputsJson: JSON.stringify(outputs),
+                  creditsUsed: 0,
+                  failedStepIndex: currentStepIdx,
+                  errorMessage: message,
+                },
+              }),
+          );
           sendEvent({
             type: "error",
             runId: run.id,

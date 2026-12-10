@@ -528,6 +528,54 @@ export function resolveFallbackProvider(primary: AiProviderName): AiProvider | n
   return null;
 }
 
+const CIRCUIT_FAILURE_THRESHOLD = 3;
+const CIRCUIT_OPEN_MS = 30_000;
+
+interface CircuitRecord {
+  failures: number;
+  openedAt: number | null;
+}
+
+const circuitBreakers: Record<"gemini" | "openai", CircuitRecord> = {
+  gemini: { failures: 0, openedAt: null },
+  openai: { failures: 0, openedAt: null },
+};
+
+export function getCircuitBreakerState(
+  provider: AiProviderName,
+): "CLOSED" | "OPEN" | "HALF_OPEN" {
+  if (provider === "deterministic") return "CLOSED";
+  const rec = circuitBreakers[provider];
+  if (rec.openedAt === null) return "CLOSED";
+  if (Date.now() - rec.openedAt >= CIRCUIT_OPEN_MS) {
+    return "HALF_OPEN";
+  }
+  return "OPEN";
+}
+
+export function isProviderCircuitOpen(provider: AiProviderName): boolean {
+  return getCircuitBreakerState(provider) === "OPEN";
+}
+
+export function recordProviderSuccess(provider: AiProviderName): void {
+  if (provider === "deterministic") return;
+  circuitBreakers[provider] = { failures: 0, openedAt: null };
+}
+
+export function recordProviderFailure(provider: AiProviderName): void {
+  if (provider === "deterministic") return;
+  const rec = circuitBreakers[provider];
+  rec.failures += 1;
+  if (rec.failures >= CIRCUIT_FAILURE_THRESHOLD) {
+    rec.openedAt = Date.now();
+  }
+}
+
+export function resetCircuitBreakers(): void {
+  circuitBreakers.gemini = { failures: 0, openedAt: null };
+  circuitBreakers.openai = { failures: 0, openedAt: null };
+}
+
 export async function generateAiCompletion(
   options: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
@@ -536,33 +584,45 @@ export async function generateAiCompletion(
     return deterministicProvider.complete(options);
   }
 
-  try {
-    return await withBoundedRetry(
-      () => primary.complete(options),
-      options.signal,
-    );
-  } catch (error) {
-    logger.warn(`${primary.name} call failed, checking fallback`, "lib/ai", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    const secondary = resolveFallbackProvider(primary.name);
-    if (secondary && !options.signal?.aborted) {
-      try {
-        return await secondary.complete({
-          ...options,
-          model: secondary.name === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash",
-        });
-      } catch (secondaryError) {
-        logger.warn(`${secondary.name} fallback failed`, "lib/ai", {
-          error:
-            secondaryError instanceof Error
-              ? secondaryError.message
-              : String(secondaryError),
-        });
-      }
+  if (!isProviderCircuitOpen(primary.name)) {
+    try {
+      const res = await withBoundedRetry(
+        () => primary.complete(options),
+        options.signal,
+      );
+      recordProviderSuccess(primary.name);
+      return res;
+    } catch (error) {
+      recordProviderFailure(primary.name);
+      logger.warn(`${primary.name} call failed, checking fallback`, "lib/ai", {
+        error: error instanceof Error ? error.message : String(error),
+        circuitState: getCircuitBreakerState(primary.name),
+      });
     }
-    return deterministicProvider.complete(options);
+  } else {
+    logger.warn(`${primary.name} circuit OPEN, routing to fallback`, "lib/ai");
   }
+
+  const secondary = resolveFallbackProvider(primary.name);
+  if (secondary && !options.signal?.aborted && !isProviderCircuitOpen(secondary.name)) {
+    try {
+      const res = await secondary.complete({
+        ...options,
+        model: secondary.name === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash",
+      });
+      recordProviderSuccess(secondary.name);
+      return res;
+    } catch (secondaryError) {
+      recordProviderFailure(secondary.name);
+      logger.warn(`${secondary.name} fallback failed`, "lib/ai", {
+        error:
+          secondaryError instanceof Error
+            ? secondaryError.message
+            : String(secondaryError),
+      });
+    }
+  }
+  return deterministicProvider.complete(options);
 }
 
 export async function* streamAiCompletion(
@@ -572,7 +632,11 @@ export async function* streamAiCompletion(
   void,
   unknown
 > {
-  const provider = resolveAiProvider(options.model);
+  const primary = resolveAiProvider(options.model);
+  const provider =
+    primary.name !== "deterministic" && isProviderCircuitOpen(primary.name)
+      ? (resolveFallbackProvider(primary.name) ?? deterministicProvider)
+      : primary;
   let emittedToken = false;
   try {
     for await (const chunk of provider.stream(options)) {
@@ -585,6 +649,7 @@ export async function* streamAiCompletion(
         engineLabel: getEngineLabel(provider.name, options.model),
       };
     }
+    recordProviderSuccess(provider.name);
   } catch (error) {
     if (options.signal?.aborted || emittedToken) {
       yield {
@@ -597,6 +662,7 @@ export async function* streamAiCompletion(
       };
       return;
     }
+    recordProviderFailure(provider.name);
     logger.warn(`${provider.name} stream failed, checking fallback`, "lib/ai", {
       error: error instanceof Error ? error.message : String(error),
     });

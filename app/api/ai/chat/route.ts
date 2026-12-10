@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth-session";
-import { prisma } from "@/lib/prisma/client";
+import { parseJsonBody } from "@/lib/http";
 import { aiChatRequestSchema } from "@/lib/validations/ai";
 import { withWorkspaceContext } from "@/lib/prisma/tenant-dal";
 import {
@@ -59,8 +59,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
-    const parsed = aiChatRequestSchema.safeParse(body);
+    const jsonBody = await parseJsonBody(request);
+    if (!jsonBody.ok) return jsonBody.response;
+    const parsed = aiChatRequestSchema.safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json(
         {
@@ -201,14 +202,18 @@ export async function POST(request: Request) {
 
     const thread =
       activeThread ??
-      (await prisma.aiThread.create({
-        data: {
-          workspaceId,
-          userId: user.id,
-          title: message.slice(0, 60),
-          model,
-        },
-      }));
+      (await withWorkspaceContext(
+        { userId: user.id, workspaceId, permission: "ai:execute" },
+        (tx) =>
+          tx.aiThread.create({
+            data: {
+              workspaceId,
+              userId: user.id,
+              title: message.slice(0, 60),
+              model,
+            },
+          }),
+      ));
 
     const allowedCitationIds = new Set(citations.map((c) => c.id));
     const verifiedCitationsWithContext = filterVerifiedCitations(
@@ -294,26 +299,30 @@ export async function POST(request: Request) {
                   model: finalEngineLabel,
                   tokens: partialTokens,
                 });
-                await prisma.aiMessage.createMany({
-                  data: [
-                    {
-                      threadId: thread.id,
-                      role: "user",
-                      content: message,
-                      model: finalEngineLabel,
-                      tokenCount: Math.ceil(message.length / 4),
-                      citationsJson: JSON.stringify(verifiedCitations),
-                    },
-                    {
-                      threadId: thread.id,
-                      role: "assistant",
-                      content: `${fullText}\n\n_[Interrupted]_`,
-                      model: finalEngineLabel,
-                      tokenCount: partialTokens,
-                      citationsJson: JSON.stringify(verifiedCitations),
-                    },
-                  ],
-                });
+                await withWorkspaceContext(
+                  { userId: user.id, workspaceId, permission: "ai:execute" },
+                  (tx) =>
+                    tx.aiMessage.createMany({
+                      data: [
+                        {
+                          threadId: thread.id,
+                          role: "user",
+                          content: message,
+                          model: finalEngineLabel,
+                          tokenCount: Math.ceil(message.length / 4),
+                          citationsJson: JSON.stringify(verifiedCitations),
+                        },
+                        {
+                          threadId: thread.id,
+                          role: "assistant",
+                          content: `${fullText}\n\n_[Interrupted]_`,
+                          model: finalEngineLabel,
+                          tokenCount: partialTokens,
+                          citationsJson: JSON.stringify(verifiedCitations),
+                        },
+                      ],
+                    }),
+                );
               }
               logger.warn("AI chat stream interrupted", "api/ai/chat", {
                 requestId,
@@ -337,26 +346,30 @@ export async function POST(request: Request) {
             tokens: finalTokens,
           });
 
-          await prisma.aiMessage.createMany({
-            data: [
-              {
-                threadId: thread.id,
-                role: "user",
-                content: message,
-                model: finalEngineLabel,
-                tokenCount: Math.ceil(message.length / 4),
-                citationsJson: JSON.stringify(citations),
-              },
-              {
-                threadId: thread.id,
-                role: "assistant",
-                content: fullText,
-                model: finalEngineLabel,
-                tokenCount: finalTokens,
-                citationsJson: JSON.stringify(citations),
-              },
-            ],
-          });
+          await withWorkspaceContext(
+            { userId: user.id, workspaceId, permission: "ai:execute" },
+            (tx) =>
+              tx.aiMessage.createMany({
+                data: [
+                  {
+                    threadId: thread.id,
+                    role: "user",
+                    content: message,
+                    model: finalEngineLabel,
+                    tokenCount: Math.ceil(message.length / 4),
+                    citationsJson: JSON.stringify(citations),
+                  },
+                  {
+                    threadId: thread.id,
+                    role: "assistant",
+                    content: fullText,
+                    model: finalEngineLabel,
+                    tokenCount: finalTokens,
+                    citationsJson: JSON.stringify(citations),
+                  },
+                ],
+              }),
+          );
 
           sendEvent({
             type: "done",

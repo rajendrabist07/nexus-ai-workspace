@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth-session";
+import { parseJsonBody } from "@/lib/http";
 import { aiAssistActionSchema } from "@/lib/validations/ai";
 import { requireWorkspacePermission } from "@/services/authz.service";
 import {
@@ -52,8 +53,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
-    const parsed = aiAssistActionSchema.safeParse(body);
+    const jsonBody = await parseJsonBody(request);
+    if (!jsonBody.ok) return jsonBody.response;
+    const parsed = aiAssistActionSchema.safeParse(jsonBody.data);
     if (!parsed.success) {
       return NextResponse.json(
         {
