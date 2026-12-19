@@ -47,7 +47,8 @@ export const metadata: Metadata = {
         url: "/opengraph-image",
         width: 1200,
         height: 630,
-        alt: siteConfig.name,
+        type: "image/png",
+        alt: `${siteConfig.name} — Enterprise Multimodal AI Workspace`,
       },
     ],
   },
@@ -55,6 +56,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: siteConfig.name,
     description: siteConfig.description,
+    creator: siteConfig.creator,
     images: ["/opengraph-image"],
   },
   icons: {

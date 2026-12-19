@@ -23,14 +23,33 @@ export async function generateMetadata({
     .trim()
     .slice(0, 155);
 
+  const ogImageUrl = `/docs/${encodeURIComponent(slug)}/opengraph-image`;
+  const resolvedDesc =
+    summary || `Public shared Smart Doc from ${doc.workspace.name}.`;
+
   return {
     title: doc.title,
-    description: summary || `Public shared Smart Doc from ${doc.workspace.name}.`,
+    description: resolvedDesc,
     alternates: { canonical: `/docs/${encodeURIComponent(slug)}` },
     openGraph: {
       title: doc.title,
-      description: summary || `Shared Smart Doc from ${doc.workspace.name}`,
+      description: resolvedDesc,
       type: "article",
+      images: [
+        {
+          url: ogImageUrl,
+          width: 1200,
+          height: 630,
+          type: "image/png",
+          alt: doc.title,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: doc.title,
+      description: resolvedDesc,
+      images: [ogImageUrl],
     },
   };
 }

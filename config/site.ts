@@ -19,12 +19,14 @@ export function resolveSiteUrl(env: NodeJS.ProcessEnv = process.env): string {
   return "http://localhost:3000";
 }
 
+export const SITE_URL = resolveSiteUrl();
+
 export const siteConfig = {
   name: "Nexus AI Workspace",
   shortName: "Nexus AI",
   description:
-    "Enterprise Multimodal AI Workspace unifying universal context ingestion, zero-hallucination @mention RAG copilot, atomic PDF artifact generation, autonomous Kanban orchestration, and multi-tenant RBAC.",
-  url: resolveSiteUrl(),
+    "Enterprise multimodal AI workspace with @mention RAG copilot, smart docs, Kanban task orchestration, PDF reports, and multi-tenant RBAC.",
+  url: SITE_URL,
   productionUrl: "https://nexus-ai-workspace-iota.vercel.app",
   githubUrl: "https://github.com/rajendrabist07/nexus-ai-workspace",
   ogImage: "/opengraph-image",

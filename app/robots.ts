@@ -1,16 +1,9 @@
 import type { MetadataRoute } from "next";
-import { siteConfig } from "@/config/site";
-
-const PUBLIC_ALLOW = ["/", "/llms.txt", "/llms-full.txt", "/login", "/register", "/docs/"];
-const PRIVATE_DISALLOW = [
-  "/api/",
-  "/workspace",
-  "/copilot",
-  "/documents",
-  "/tasks",
-  "/workflows",
-  "/settings",
-];
+import { SITE_URL } from "@/config/site";
+import {
+  PRIVATE_DISALLOW_PATHS,
+  PUBLIC_ALLOW_PATHS,
+} from "@/lib/seo/routes";
 
 const AI_CRAWLERS = [
   "GPTBot",
@@ -22,22 +15,20 @@ const AI_CRAWLERS = [
 ] as const;
 
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = siteConfig.url.replace(/\/$/, "");
-
   return {
     rules: [
       {
         userAgent: "*",
-        allow: PUBLIC_ALLOW,
-        disallow: PRIVATE_DISALLOW,
+        allow: [...PUBLIC_ALLOW_PATHS],
+        disallow: [...PRIVATE_DISALLOW_PATHS],
       },
       ...AI_CRAWLERS.map((userAgent) => ({
         userAgent,
-        allow: PUBLIC_ALLOW,
-        disallow: PRIVATE_DISALLOW,
+        allow: [...PUBLIC_ALLOW_PATHS],
+        disallow: [...PRIVATE_DISALLOW_PATHS],
       })),
     ],
-    sitemap: `${baseUrl}/sitemap.xml`,
-    host: baseUrl,
+    sitemap: `${SITE_URL}/sitemap.xml`,
+    host: SITE_URL,
   };
 }

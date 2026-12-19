@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { PRIVATE_ROUTES } from "./lib/seo/routes";
 
 const cspHeader = [
   "default-src 'self'",
@@ -24,12 +25,21 @@ const nextConfig: NextConfig = {
         value: "public, s-maxage=3600, stale-while-revalidate=86400",
       },
     ];
-    const privateNoStoreHeaders = [
+    const privateRouteHeaders = [
       {
         key: "Cache-Control",
         value: "private, no-store, max-age=0",
       },
+      {
+        key: "X-Robots-Tag",
+        value: "noindex, nofollow, noarchive",
+      },
     ];
+
+    const privateEntries = PRIVATE_ROUTES.map((route) => ({
+      source: route === "/api" ? "/api/(.*)" : route,
+      headers: privateRouteHeaders,
+    }));
 
     return [
       {
@@ -49,19 +59,15 @@ const nextConfig: NextConfig = {
           },
         ],
       },
-      { source: "/api/(.*)", headers: privateNoStoreHeaders },
-      { source: "/workspace", headers: privateNoStoreHeaders },
-      { source: "/copilot", headers: privateNoStoreHeaders },
-      { source: "/documents", headers: privateNoStoreHeaders },
-      { source: "/tasks", headers: privateNoStoreHeaders },
-      { source: "/workflows", headers: privateNoStoreHeaders },
-      { source: "/settings", headers: privateNoStoreHeaders },
+      ...privateEntries,
       { source: "/llms.txt", headers: publicCacheHeaders },
       { source: "/llms-full.txt", headers: publicCacheHeaders },
       { source: "/sitemap.xml", headers: publicCacheHeaders },
       { source: "/robots.txt", headers: publicCacheHeaders },
       { source: "/icon.svg", headers: publicCacheHeaders },
+      { source: "/icon", headers: publicCacheHeaders },
       { source: "/opengraph-image", headers: publicCacheHeaders },
+      { source: "/twitter-image", headers: publicCacheHeaders },
     ];
   },
 };
